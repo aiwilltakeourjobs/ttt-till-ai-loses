@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import cg from '@cg';
 import { text } from '../ui.js';
-import { buildBoardTextures } from '../theme.js';
+import { buildBoardTextures, buildUiTextures } from '../theme.js';
 import { getSave } from '../save.js';
 import { syncMusic } from '../sound.js';
 
@@ -39,6 +39,7 @@ export class PreloadScene extends Phaser.Scene {
 
   create() {
     buildBoardTextures(this);
+    buildUiTextures(this);
     cg.loadingStop();
     syncMusic();
     const s = getSave();

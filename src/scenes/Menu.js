@@ -2,9 +2,9 @@ import Phaser from 'phaser';
 import cg from '@cg';
 import { MAX_LEVEL, sizeFor } from '../ai/index.js';
 import { getSave, persist, totalStars, hardWins } from '../save.js';
-import { THEMES, SKINS, themeUnlocked, skinUnlocked, currentTheme, currentSkin, buildBoardTextures, buildSwatch, bakePieceTex, hex } from '../theme.js';
+import { THEMES, SKINS, themeUnlocked, themeGoal, skinUnlocked, currentTheme, currentSkin, buildBoardTextures, buildSwatch, bakePieceTex, hex } from '../theme.js';
 import { isMuted, isSiteMuted, toggleSound, toggleMusic, musicOn, syncMusic } from '../sound.js';
-import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge } from '../ui.js';
+import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge, soundButton, switchRow, CARD } from '../ui.js';
 import { layout, updateLayout, tap, font } from '../layout.js';
 
 // Menu: for returning players. One big button back into play.
@@ -37,11 +37,14 @@ export class MenuScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(hex(t.table));
     this.drifters();
 
-    // sound + music, top right
+    // settings, sound and music, top right (the speaker shows a cross when muted, never greyed)
     const ib = tap(54), pad = Math.round(14 * layout.ui);
-    const snd = iconButton(this, W - pad - ib / 2, pad + ib / 2, isMuted() ? 'i_audioOff' : 'i_audioOn', () => { toggleSound(); snd.setIcon(isMuted() ? 'i_audioOff' : 'i_audioOn'); }, { size: ib });
-    snd.setEnabled(!isSiteMuted());
-    const mus = iconButton(this, W - pad * 2 - ib * 1.5, pad + ib / 2, musicOn() ? 'i_musicOn' : 'i_musicOff', () => { toggleMusic(); mus.setIcon(musicOn() ? 'i_musicOn' : 'i_musicOff'); }, { size: ib });
+    this.panelOpen = false;
+    const gear = iconButton(this, W - pad - ib / 2, pad + ib / 2, 'i_gear', () => this.openSettings(), { size: ib });
+    const snd = soundButton(this, W - pad * 2 - ib * 1.5, pad + ib / 2, ib, () => this.note('Sound is muted in the site settings'));
+    this.sndBtn = snd;
+    const mus = iconButton(this, W - pad * 3 - ib * 2.5, pad + ib / 2, musicOn() ? 'i_musicOn' : 'i_musicOff', () => { toggleMusic(); mus.setIcon(musicOn() ? 'i_musicOn' : 'i_musicOff'); }, { size: ib });
+    this.musBtn = mus;
 
     // logo
     const logo = this.add.container(0, 0);
@@ -61,7 +64,7 @@ export class MenuScene extends Phaser.Scene {
     const resume = s.run && s.run.level === next;
     const label = resume ? `Continue ${size}×${size}` : s.best >= MAX_LEVEL ? 'Play 100×100 again' : `Play ${size}×${size}`;
     this.styleOpen = false;
-    const play = () => !this.styleOpen && this.scene.start('Game', { level: next, resume });
+    const play = () => !this.styleOpen && !this.panelOpen && this.scene.start('Game', { level: next, resume });
     const bw = Math.min(W - 40, Math.max(440, Math.round(300 / layout.k)));
     const main = button(this, 0, 0, label, play, { width: bw, height: 92, size: 40, icon: 'i_next' });
     this.tweens.add({ targets: main, scale: 1.04, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
@@ -109,8 +112,9 @@ export class MenuScene extends Phaser.Scene {
       top = pad;
       avail = H - 2 * pad;
       // the right column now starts at the top: the sound buttons move to the free corner over the logo
-      snd.setPosition(pad + ib / 2, pad + ib / 2);
-      mus.setPosition(pad * 2 + ib * 1.5, pad + ib / 2);
+      gear.setPosition(pad + ib / 2, pad + ib / 2);
+      snd.setPosition(pad * 2 + ib * 1.5, pad + ib / 2);
+      mus.setPosition(pad * 3 + ib * 2.5, pad + ib / 2);
     }
     const sc = Math.min(1, avail / col.height, (W - 24) / col.width);
     col.setScale(sc).setPosition(W / 2, top + avail / 2);
@@ -121,6 +125,48 @@ export class MenuScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-SPACE', play);
     if (cg.env !== 'crazygames') window.cgDebug = { ...window.cgDebug, scene: this };
     if (this.reopenStyle) this.openStyle();
+  }
+
+  /** A short note at the bottom of the screen. */
+  note(msg) {
+    const { width: W, height: H } = this.scale;
+    this.noteText?.destroy();
+    const t = text(this, W / 2, H - 50 * layout.ui, msg, font(22, 15), '#ffffff', { fontStyle: '600', backgroundColor: '#0b1020cc', padding: { x: 18, y: 10 }, wordWrap: { width: W - 60 } }).setDepth(50);
+    this.noteText = t;
+    this.tweens.add({ targets: t, alpha: 0, delay: 2000, duration: 400, onComplete: () => t.destroy() });
+  }
+
+  /** Settings from the menu (the same switches as in Pause). */
+  openSettings() {
+    if (this.styleOpen || this.panelOpen) return;
+    this.panelOpen = true;
+    const s = getSave();
+    // scene-level (not in a container) so the dim layer stays put if the card scrolls
+    blocker(this, 0.6).setDepth(20);
+    const W = this.scale.width;
+    let w = Math.min(W - 2 * (16 + 36), Math.max(460, Math.round(300 / layout.k)));
+    // short landscape screens get two columns of switches: each column then has half the width
+    const twoCols = !layout.portrait && 6 * tap(46) + 260 + 2 * 36 + 32 > this.scale.height;
+    if (twoCols) w = Math.min(w, Math.floor((W - 2 * (16 + 36) - 40) / 2));
+    const title = text(this, 0, 0, 'Settings', font(46, 22), '#2d3142', { fontStyle: '700' });
+    const rows = [
+      [isSiteMuted() ? 'Sound (muted by the site)' : 'Sound', () => !isMuted(), () => { toggleSound(); this.sndBtn.sync(); }, () => !isSiteMuted()],
+      ['Music', () => musicOn(), () => { toggleMusic(); this.musBtn.setIcon(musicOn() ? 'i_musicOn' : 'i_musicOff'); }, () => true],
+      ['Vibration', () => s.settings.haptics, () => { s.settings.haptics = !s.settings.haptics; persist(); }, () => true],
+      ['Show the AI\'s threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); }, () => true],
+      ['Show my winning moves', () => s.settings.myThreats, () => { s.settings.myThreats = !s.settings.myThreats; persist(); }, () => true],
+      ['Tap twice to place (big boards)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
+    ].map(([l, g, f, e]) => switchRow(this, l, g, f, e, w));
+    const done = button(this, 0, 0, 'Done', () => { this.panelOpen = false; this.scene.restart(); }, { width: 220, height: 62, size: 26 });
+    let content = vstack(this, [title, ...rows, done], { gap: 8 });
+    if (twoCols) {
+      // short landscape screen: the switches in two columns
+      content.removeAll(false);
+      content.destroy();
+      const half = Math.ceil(rows.length / 2);
+      content = vstack(this, [title, hstack(this, [vstack(this, rows.slice(0, half), { gap: 8 }), vstack(this, rows.slice(half), { gap: 8 })], 40), done], { gap: 12 });
+    }
+    card(this, content, { scroll: true }).setDepth(21);
   }
 
   /** Slowly drifting X and O pieces behind the menu. */
@@ -136,9 +182,14 @@ export class MenuScene extends Phaser.Scene {
   /** One theme swatch or skin preview: a fixed-size tile with a label, tappable when unlocked. */
   styleTile(w, h, draw, label, open, onPick) {
     const c = this.add.container(0, 0);
-    const bg = this.add.rectangle(0, -14, w, h, 0xf1f3f8).setStrokeStyle(2, 0xd8dce6);
+    const bg = this.add.rectangle(0, -14, w, h, 0xf1ebdd).setStrokeStyle(2, 0xd9d0bd);
     c.add(bg);
     draw(c, open);
+    // locked: the same corner badge in both sections, never over the preview itself
+    if (!open) {
+      const ls = Math.round(Math.min(h * 0.42, 34 / Math.max(0.6, layout.k)));
+      c.add(this.add.image(w / 2 - ls * 0.35, -14 - h / 2 + ls * 0.35, 'lockbadge').setDisplaySize(ls, ls));
+    }
     const lab = text(this, 0, h / 2 + 4, label, font(17, 14.5), '#2d3142');
     if (lab.width > w + 20) lab.setScale((w + 20) / lab.width);
     const ring = this.add.graphics();
@@ -177,8 +228,7 @@ export class MenuScene extends Phaser.Scene {
       const open = themeUnlocked(k);
       const tile = this.styleTile(tw, th, (c, o) => {
         c.add(this.add.image(0, -14, `sw_${k}`).setDisplaySize(tw - 8, th - 8).setAlpha(o ? 1 : 0.35));
-        if (!o) c.add(this.add.image(0, -14, 'i_locked').setDisplaySize(th * 0.42, th * 0.42).setTint(0x2d3142));
-      }, open ? THEMES[k].name : `Boss ${THEMES[k].unlock + 1}×${THEMES[k].unlock + 1}`, open, () => { s.cosmetics.theme = k; persist(); refresh(); });
+      }, open ? THEMES[k].name : themeGoal(k), open, () => { s.cosmetics.theme = k; persist(); refresh(); });
       marks.push({ k, tile, kind: 'theme' });
       return tile;
     });
@@ -198,11 +248,18 @@ export class MenuScene extends Phaser.Scene {
     refresh();
 
     const CW = Math.min(W - 2 * (16 + 32), Math.max(560, Math.round(330 / layout.k)));
-    const colsFor = (w) => Math.max(2, Math.floor((w + 14) / (tw + 26)));
+    // the same column count for both sections, one that divides both lists (12 themes, 8 skins),
+    // so the two grids line up and neither ends on an orphan row
+    const nT = Object.keys(THEMES).length, nS = Object.keys(SKINS).length;
+    const colsFor = (w) => {
+      const fit = Math.max(2, Math.floor((w + 14) / (tw + 26)));
+      for (let c = fit; c >= 2; c--) if (nT % c === 0 && nS % c === 0) return c;
+      return Math.min(fit, 2);
+    };
     const capT = (str, w) => text(this, 0, 0, str, font(20, 14), '#4a5068', { wordWrap: { width: w } });
     const title = text(this, 0, 0, 'Style', font(46, 22), '#2d3142', { fontStyle: '700' });
     const done = button(this, 0, 0, 'Done', () => { layer.destroy(); buildBoardTextures(this); this.scene.restart({ style: false }); }, { width: 220, height: 62, size: 26 });
-    const capA = 'Board themes: beat a boss board to unlock the next one';
+    const capA = 'Board themes: beat a boss board to unlock the next one (Ember: 10 wins on Hard)';
     const capB = `Piece skins: unlocked with stars (you have ★ ${totalStars()})`;
     const cap1 = capT(capA, CW), cap2 = capT(capB, CW), g1 = this.grid(themes, colsFor(CW)), g2 = this.grid(skins, colsFor(CW));
     let content = vstack(this, [title, cap1, g1, cap2, g2, done], { gap: 14 });
@@ -215,7 +272,7 @@ export class MenuScene extends Phaser.Scene {
       const half = Math.min(CW, Math.round((W - 2 * (16 + 32) - 40) / 2));
       const left = vstack(this, [capT(capA, half), this.grid(themes, colsFor(half))], { gap: 12 });
       const right = vstack(this, [capT(capB, half), this.grid(skins, colsFor(half))], { gap: 12 });
-      content = vstack(this, [title, hstack(this, [left, right], 40), done], { gap: 16 });
+      content = vstack(this, [title, hstack(this, [left, right], 40, { top: true }), done], { gap: 16 });
     }
     // too tall for the screen: keep everything full size and let the panel scroll instead
     const c = card(this, content, { pad: 32, fit: false });

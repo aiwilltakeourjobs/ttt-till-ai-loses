@@ -4,7 +4,7 @@ import { MAX_LEVEL } from '../ai/index.js';
 import { FIRST_AD_LEVEL, SKIP_AFTER_LOSSES } from '../config.js';
 import { getSave, persist, markSkipped } from '../save.js';
 import { toggleSound, toggleMusic, isMuted, musicOn, isSiteMuted, sfx } from '../sound.js';
-import { blocker, button, card, hstack, starsRow, text, vstack, modePicker, hardBadge, MODE_INFO } from '../ui.js';
+import { blocker, button, card, hstack, starsRow, text, vstack, modePicker, hardBadge, MODE_INFO, switchRow } from '../ui.js';
 import { layout, tap, font } from '../layout.js';
 
 const TWISTS = {
@@ -62,26 +62,9 @@ export class OverlayScene extends Phaser.Scene {
     return h + 2 * 36 + 32 <= this.scale.height;
   }
 
-  /** A settings row: label on the left, check on the right, the whole row is the tap target. */
+  /** A settings row with a real on/off switch (ui.js switchRow). */
   toggleRow(label, get, flip, enabled, w) {
-    const h = tap(46);
-    const t = text(this, -w / 2, 0, label, font(22, 15), '#2d3142').setOrigin(0, 0.5);
-    const bs = tap(30, 26);
-    const box = this.add.image(w / 2 - bs / 2, 0, 'i_checkmark');
-    const sync = () => box.setTexture(get() ? 'i_checkmark' : 'round_grey').setDisplaySize(bs, bs).setTint(get() ? 0x23a26d : 0xffffff);
-    sync();
-    const c = this.add.container(0, 0, [t, box]);
-    c.setSize(w, h);
-    if (t.width > w - bs - 16) t.setScale((w - bs - 16) / t.width);
-    if (!enabled()) {
-      t.setAlpha(0.4);
-      box.setAlpha(0.4);
-      return c;
-    }
-    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0).setInteractive({ useHandCursor: true });
-    hit.on('pointerup', () => { if (this.dragScroll) return; flip(); sync(); sfx(this, 'click', { volume: 0.5 }); });
-    c.add(hit);
-    return c;
+    return switchRow(this, label, get, flip, enabled, w);
   }
 
   // ---------------------------------------------------------------- pause
@@ -98,7 +81,7 @@ export class OverlayScene extends Phaser.Scene {
     const mn = button(this, 0, 0, 'Menu', () => this.goScene('Menu'), { width: half, color: 'grey', size: 26 });
     this.buttons.push(resume, restart, lv, mn);
     const toggles = [
-      ['Sound', () => !isMuted(), () => toggleSound(), () => !isSiteMuted()],
+      [isSiteMuted() ? 'Sound (muted by the site)' : 'Sound', () => !isMuted(), () => toggleSound(), () => !isSiteMuted()],
       ['Music', () => musicOn(), () => toggleMusic(), () => true],
       ['Show the AI\'s threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); this.game_.updateThreats(); }, () => true],
       ['Show my winning moves', () => s.settings.myThreats, () => { s.settings.myThreats = !s.settings.myThreats; persist(); this.game_.updateThreats(); }, () => s.settings.threatArrows],

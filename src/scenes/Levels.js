@@ -32,6 +32,8 @@ export class LevelsScene extends Phaser.Scene {
     // tiles: at least ~56 x 47 CSS px
     const tileW = Math.max(100, Math.round(56 / layout.k)), tileH = Math.max(52, Math.round(47 / layout.k));
     const gap = Math.round(Math.max(7, 6 / layout.k));
+    // rows sit a bit further apart: the crown / Hard badge poke out of a tile's top corners
+    const rowGap = gap + Math.round(tileH * 0.12);
     const pad = Math.round(16 * layout.ui);
     const labelSize = font(19, 14.5);
     const labelW = Math.round(labelSize * 6.5);
@@ -54,16 +56,16 @@ export class LevelsScene extends Phaser.Scene {
         y += Math.round(labelSize * 1.6);
       }
       for (let slot = 0; slot < 10; slot++) {
-        // slot 0 of the first band is empty (there is no level 0), so columns line up
-        const level = row * 10 + slot;
-        if (level < 1 || level > MAX_LEVEL) continue;
+        // every row starts at the left edge: the first band holds boards 1-9 in slots 0-8
+        const level = row === 0 ? slot + 1 : row * 10 + slot;
+        if (level < 1 || level > MAX_LEVEL || (row === 0 && level > 9)) continue;
         const r = Math.floor(slot / cols), c = slot % cols;
-        const x = left + c * (tw + gap) + tw / 2, ty = y + r * (tileH + gap) + tileH / 2;
+        const x = left + c * (tw + gap) + tw / 2, ty = y + r * (tileH + rowGap) + tileH / 2;
         if (level === s.next) currentY = ty;
-        this.tile(x, ty, tw, tileH, level, level <= open, s.next === level);
+        this.tile(x, ty, tw, tileH, level, level <= open, s.next === level, open);
       }
       if (side) text(this, left - 14, y + tileH / 2, band.name, labelSize, ink, { fontStyle: '700' }).setOrigin(1, 0.5);
-      y += Math.ceil(10 / cols) * (tileH + gap) + (side ? 0 : gap);
+      y += Math.ceil(10 / cols) * (tileH + rowGap) + (side ? 0 : gap);
     });
     const contentH = y + pad;
 
@@ -100,14 +102,14 @@ export class LevelsScene extends Phaser.Scene {
     this.input.keyboard.once('keydown-ESC', () => this.scene.start('Menu'));
   }
 
-  tile(x, y, w, h, level, unlocked, current) {
+  tile(x, y, w, h, level, unlocked, current, open = level) {
     const n = sizeFor(level);
     const boss = isBoss(level);
     const stars = starsFor(level);
     const skipped = isSkipped(level);
     const c = this.add.container(x, y);
     const g = this.add.graphics();
-    const fill = !unlocked ? 0x3a4560 : current ? 0x3ddc97 : boss ? 0xffd23f : 0xffffff;
+    const fill = !unlocked ? 0x3a4560 : current ? 0x3ddc97 : boss ? 0xffd23f : 0xfbf6ea;
     g.fillStyle(0x000000, 0.25);
     g.fillRoundedRect(-w / 2, -h / 2 + 4, w, h, 12);
     g.fillStyle(fill, 1);
@@ -115,18 +117,22 @@ export class LevelsScene extends Phaser.Scene {
     c.add(g);
     const ink = !unlocked ? '#8a94ad' : '#2d3142';
     const fs = Math.round(h * 0.38), ic = Math.round(h * 0.3);
-    const label = text(this, 0, unlocked && (stars || skipped) ? -h * 0.17 : 0, `${n}×${n}`, fs, ink, { fontStyle: '700' });
+    const label = text(this, 0, !unlocked || stars || skipped ? -h * 0.17 : 0, `${n}×${n}`, fs, ink, { fontStyle: '700' });
     if (label.width > w - 10) label.setScale((w - 10) / label.width);
     c.add(label);
     if (!unlocked) {
-      c.add(this.add.image(w / 2 - ic * 0.8, -h / 2 + ic * 0.8, 'i_locked').setDisplaySize(ic, ic).setTint(0x8a94ad));
+      // the padlock under the label (where stars go), never on top of it
+      c.add(this.add.image(0, h * 0.27, 'i_locked').setDisplaySize(ic * 0.9, ic * 0.9).setTint(0x8a94ad));
+      // boards far beyond your reach fade out, so the next few stand out
+      c.setAlpha(Math.max(0.35, 1 - (level - open) / 20));
     } else if (skipped) {
       c.add(text(this, 0, h * 0.27, 'skipped', Math.round(Math.max(h * 0.24, 14.5 / layout.k)), '#4a5068'));
     } else if (stars) {
-      for (let k = 0; k < 3; k++) c.add(this.add.image((k - 1) * ic * 1.15, h * 0.27, k < stars ? 'ui_star' : 'ui_star_empty').setDisplaySize(ic, ic * 0.94));
+      for (let k = 0; k < 3; k++) c.add(this.add.image((k - 1) * ic * 1.15, h * 0.27, k < stars ? 'flatstar' : 'flatstar_empty').setDisplaySize(ic, ic));
     }
-    if (boss) c.add(this.add.image(-w / 2 + ic * 0.85, -h / 2 + ic * 0.75, 'i_crown').setDisplaySize(ic * 1.1, ic * 1.1).setTint(unlocked ? 0xb8860b : 0x8a94ad));
-    if (unlocked && wonOnHard(level)) c.add(hardBadge(this, w / 2 - ic * 0.72, -h / 2 + ic * 0.72, Math.round(ic * 1.3)));
+    // the boss crown pokes out of the top-left corner, clear of the "100×100" label
+    if (boss) c.add(this.add.image(-w / 2 + ic * 0.45, -h / 2 - ic * 0.08, 'i_crown').setDisplaySize(ic * 1.1, ic * 1.1).setTint(unlocked ? 0xb8860b : 0x8a94ad));
+    if (unlocked && wonOnHard(level)) c.add(hardBadge(this, w / 2 - ic * 0.45, -h / 2 - ic * 0.08, Math.round(ic * 1.2)));
     if (current) this.tweens.add({ targets: c, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     if (!unlocked) return;
     const hit = this.add.zone(x, y, w, h).setInteractive({ useHandCursor: true });

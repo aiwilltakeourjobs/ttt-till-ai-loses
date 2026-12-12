@@ -56,97 +56,222 @@ Cell = row's wins / draws / column's wins. Stronger rows should win more as you 
 
 ## 3. Player proxies through the real level list
 
-A proxy is the AI at a fixed skill playing X (it is not a human). Each level is retried with the
-dynamic difficulty from levels.js (AI skill -0.07 per loss in a row) until won, max 6 tries. 8 runs per level.
+A proxy is the AI at a fixed skill playing X (it is not a human). The AI plays the chosen opponent mode
+(Easy / Medium / Hard, skillFor in levels.js). Each level is retried with the dynamic difficulty
+(AI skill -0.07 per loss in a row; Hard never drops below the Medium skill) until won, max 6 tries. 8 runs per level.
+Medium and Hard block every one-move win whatever the skill, so a lost board is lost to a real plan.
 Plies = placements in the winning game, both sides. Time estimate = 4 s per player move + 1 s per AI move.
 
 
-### Proxy skill 0.35 (casual player)
+### Easy AI, proxy skill 0.35 (casual player)
+
+| level | board | K | twists | AI skill | first-try wins | avg tries | avg plies | est. min |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2x2 | 2 | - | 0 | 100% | 1.0 | 3 | 0.1 |
+| 2 | 3x3 | 3 | - | 0 | 75% | 1.3 | 6 | 0.4 |
+| 3 | 4x4 | 3 | rocks | 0.03 | 100% | 1.0 | 5 | 0.2 |
+| 4 | 5x5 | 4 | bombs | 0.03 | 88% | 1.1 | 12 | 0.7 |
+| 5 | 6x6 | 4 | rocks | 0.13 | 100% | 1.0 | 12 | 0.5 |
+| 6 | 7x7 | 4 | bombs | 0.18 | 50% | 1.6 | 12 | 0.9 |
+| 7 | 8x8 | 5 | rocks, bombs | 0.16 | 88% | 1.1 | 20 | 1.2 |
+| 8 | 9x9 | 5 | rocks, bombs | 0.21 | 75% | 1.5 | 18 | 2.0 |
+| 9 | 10x10 | 5 | rocks, bombs | 0.26 | 63% | 1.5 | 24 | 1.6 |
+| 10 | 11x11 | 5 | slides | 0.19 | 88% | 1.1 | 23 | 1.1 |
+| 14 | 15x15 | 5 | slides | 0.29 | 75% | 1.3 | 28 | 1.7 |
+| 19 | 20x20 | 5 | slides | 0.35 | 63% | 1.5 | 24 | 1.7 |
+| 20 | 21x21 | 5 | rocks | 0.25 | 100% | 1.0 | 19 | 0.8 |
+| 24 | 25x25 | 5 | rocks | 0.35 | 50% | 1.5 | 38 | 2.3 |
+| 29 | 30x30 | 5 | rocks | 0.41 | 38% | 2.0 | 36 | 2.5 |
+| 30 | 31x31 | 5 | bombs, scatter | 0.31 | 88% | 1.1 | 17 | 0.8 |
+| 34 | 35x35 | 5 | bombs, scatter | 0.41 | 75% | 1.6 | 30 | 2.4 |
+| 39 | 40x40 | 5 | bombs, scatter | 0.47 | 13% | 2.1 | 38 | 2.8 |
+| 40 | 41x41 | 4 | wildcard, scatter | 0.22 | 63% | 1.4 | 14 | 0.8 |
+| 44 | 45x45 | 4 | wildcard, scatter | 0.32 | 50% | 2.1 | 17 | 1.3 |
+| 49 | 50x50 | 4 | wildcard, scatter | 0.38 | 38% | 2.3 | 17 | 1.5 |
+| 50 | 51x51 | 5 | surge, scatter | 0.43 | 75% | 1.3 | 33 | 1.9 |
+| 54 | 55x55 | 5 | surge, scatter | 0.53 | 63% | 1.4 | 24 | 1.4 |
+| 59 | 60x60 | 5 | surge, scatter | 0.59 | 13% | 3.0 | 35 | 3.6 |
+| 60 | 61x61 | 5 | fading, scatter | 0.37 | 38% | 1.8 | 26 | 2.0 |
+| 64 | 65x65 | 5 | fading, scatter | 0.47 | 63% | 1.4 | 28 | 1.7 |
+| 69 | 70x70 | 5 | fading, scatter | 0.53 | 25% | 3.0 | 38 | 4.8 |
+| 70 | 71x71 | 5 | stars, scatter | 0.55 | 75% | 1.4 | 18 | 1.4 |
+| 74 | 75x75 | 5 | stars, scatter | 0.65 | 50% | 2.3 | 30 | 2.8 |
+| 79 | 80x80 | 5 | stars, scatter | 0.71 | 13% | 4.1 | 40 | 4.1 |
+| 80 | 81x81 | 5 | surge, bombs | 0.61 | 88% | 1.3 | 16 | 1.0 |
+| 84 | 85x85 | 5 | slides, stars | 0.71 | 63% | 1.4 | 19 | 1.2 |
+| 89 | 90x90 | 5 | stars, rocks | 0.76 | 13% | 3.5 | 30 | 4.3 |
+| 90 | 91x91 | 5 | stars, bombs, fading | 0.55 | 25% | 2.4 | 17 | 2.3 |
+| 94 | 95x95 | 4 | fading, wildcard, surge | 0.5 | 25% | 2.9 | 17 | 1.8 |
+| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.68 | 50% | 2.1 | 31 | 1.7 |
+
+### Medium AI, proxy skill 0.35 (casual player)
 
 | level | board | K | twists | AI skill | first-try wins | avg tries | avg plies | est. min |
 |---|---|---|---|---|---|---|---|---|
 | 1 | 2x2 | 2 | - | 0.05 | 100% | 1.0 | 3 | 0.1 |
-| 2 | 3x3 | 3 | - | 0.1 | 63% | 1.9 | 6 | 0.6 |
-| 3 | 4x4 | 3 | - | 0.15 | 100% | 1.0 | 5 | 0.2 |
-| 4 | 5x5 | 4 | - | 0.2 | 75% | 1.4 | 12 | 0.9 |
-| 5 | 6x6 | 4 | - | 0.25 | 88% | 1.1 | 10 | 0.5 |
-| 6 | 7x7 | 4 | - | 0.3 | 100% | 1.0 | 12 | 0.5 |
-| 7 | 8x8 | 5 | - | 0.28 | 25% | 2.8 | 21 | 5.6 |
-| 8 | 9x9 | 5 | - | 0.33 | 13% | 2.4 | 23 | 3.9 |
-| 9 | 10x10 | 5 | - | 0.38 | 13% | 3.0 | 32 | 6.0 |
-| 10 | 11x11 | 5 | rocks | 0.31 | 50% | 1.6 | 28 | 2.8 |
-| 14 | 15x15 | 5 | rocks | 0.41 | 38% | 2.4 | 23 | 4.2 |
-| 19 | 20x20 | 5 | rocks | 0.47 | 13% | 3.6 | 41 | 6.4 |
-| 20 | 21x21 | 5 | slides, scatter | 0.37 | 25% | 2.5 | 31 | 4.4 |
-| 24 | 25x25 | 5 | slides, scatter | 0.47 | 25% | 2.8 | 34 | 5.1 |
-| 29 | 30x30 | 5 | slides, scatter | 0.53 | 13% | 4.0 | 40 | 8.0 |
-| 30 | 31x31 | 5 | bombs, scatter | 0.43 | 63% | 1.4 | 27 | 2.0 |
-| 34 | 35x35 | 5 | bombs, scatter | 0.53 | 25% | 3.0 | 39 | 5.5 |
-| 39 | 40x40 | 5 | bombs, scatter | 0.59 | 25% | 3.6 | 46 | 5.5 |
-| 40 | 41x41 | 4 | wildcard, scatter | 0.34 | 50% | 2.1 | 33 | 2.4 |
-| 44 | 45x45 | 4 | wildcard, scatter | 0.44 | 25% | 1.9 | 37 | 1.9 |
-| 49 | 50x50 | 4 | wildcard, scatter | 0.5 | 38% | 2.4 | 19 | 1.7 |
-| 50 | 51x51 | 5 | surge, scatter | 0.55 | 38% | 2.1 | 32 | 3.4 |
-| 54 | 55x55 | 5 | surge, scatter | 0.65 | 13% | 3.1 | 20 | 5.4 |
-| 59 | 60x60 | 5 | surge, scatter | 0.71 | 13% | 4.3 | 37 | 6.2 |
-| 60 | 61x61 | 5 | fading, scatter | 0.49 | 13% | 2.8 | 25 | 4.3 |
-| 64 | 65x65 | 5 | fading, scatter | 0.59 | 13% | 3.8 | 31 | 7.0 |
-| 69 | 70x70 | 5 | fading, scatter | 0.65 | 25% | 3.9 | 24 | 6.1 |
-| 70 | 71x71 | 5 | stars, scatter | 0.67 | 25% | 2.9 | 23 | 3.9 |
-| 74 | 75x75 | 5 | stars, scatter | 0.77 | 25% | 2.9 | 27 | 3.4 |
-| 79 | 80x80 | 5 | stars, scatter | 0.83 | 50% | 3.3 | 38 | 4.6 |
-| 80 | 81x81 | 5 | surge, bombs | 0.73 | 75% | 1.6 | 27 | 2.1 |
-| 84 | 85x85 | 5 | slides, stars | 0.83 | 38% | 2.3 | 35 | 3.3 |
-| 89 | 90x90 | 5 | stars, rocks | 0.88 | 13% | 4.1 | 37 | 4.7 |
-| 90 | 91x91 | 5 | stars, bombs, fading | 0.67 | 50% | 2.8 | 28 | 3.3 |
-| 94 | 95x95 | 4 | fading, wildcard, surge | 0.62 | 0% | 3.4 | 22 | 2.5 |
-| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.8 | 13% | 3.3 | 20 | 2.4 |
+| 2 | 3x3 | 3 | - | 0 | 50% | 3.0 | 7 | 1.2 |
+| 3 | 4x4 | 3 | rocks | 0.15 | 100% | 1.0 | 6 | 0.3 |
+| 4 | 5x5 | 4 | bombs | 0.15 | 50% | 1.9 | 11 | 1.1 |
+| 5 | 6x6 | 4 | rocks | 0.25 | 63% | 1.4 | 10 | 0.8 |
+| 6 | 7x7 | 4 | bombs | 0.3 | 88% | 1.1 | 12 | 0.5 |
+| 7 | 8x8 | 5 | rocks, bombs | 0.28 | 13% | 3.3 | 15 | 6.1 |
+| 8 | 9x9 | 5 | rocks, bombs | 0.33 | 50% | 2.8 | 27 | 5.5 |
+| 9 | 10x10 | 5 | rocks, bombs | 0.38 | 50% | 2.1 | 32 | 3.9 |
+| 10 | 11x11 | 5 | slides | 0.31 | 50% | 1.8 | 26 | 2.5 |
+| 14 | 15x15 | 5 | slides | 0.41 | 50% | 2.0 | 23 | 3.1 |
+| 19 | 20x20 | 5 | slides | 0.47 | 38% | 2.6 | 44 | 4.6 |
+| 20 | 21x21 | 5 | rocks | 0.37 | 25% | 3.0 | 41 | 5.9 |
+| 24 | 25x25 | 5 | rocks | 0.47 | 13% | 3.1 | 27 | 5.8 |
+| 29 | 30x30 | 5 | rocks | 0.53 | 13% | 3.5 | 41 | 5.0 |
+| 30 | 31x31 | 5 | bombs, scatter | 0.43 | 50% | 1.8 | 27 | 2.7 |
+| 34 | 35x35 | 5 | bombs, scatter | 0.53 | 13% | 2.9 | 33 | 4.5 |
+| 39 | 40x40 | 5 | bombs, scatter | 0.59 | 13% | 4.3 | 47 | 6.3 |
+| 40 | 41x41 | 4 | wildcard, scatter | 0.34 | 38% | 2.1 | 23 | 1.6 |
+| 44 | 45x45 | 4 | wildcard, scatter | 0.44 | 50% | 2.5 | 16 | 1.6 |
+| 49 | 50x50 | 4 | wildcard, scatter | 0.5 | 25% | 2.4 | 20 | 2.1 |
+| 50 | 51x51 | 5 | surge, scatter | 0.55 | 50% | 2.0 | 36 | 3.1 |
+| 54 | 55x55 | 5 | surge, scatter | 0.65 | 25% | 3.3 | 24 | 5.1 |
+| 59 | 60x60 | 5 | surge, scatter | 0.71 | 13% | 4.4 | 48 | 5.4 |
+| 60 | 61x61 | 5 | fading, scatter | 0.49 | 50% | 1.9 | 27 | 2.8 |
+| 64 | 65x65 | 5 | fading, scatter | 0.59 | 0% | 4.0 | 35 | 7.1 |
+| 69 | 70x70 | 5 | fading, scatter | 0.65 | 25% | 3.1 | 31 | 4.7 |
+| 70 | 71x71 | 5 | stars, scatter | 0.67 | 50% | 2.1 | 33 | 3.1 |
+| 74 | 75x75 | 5 | stars, scatter | 0.77 | 38% | 2.1 | 27 | 2.4 |
+| 79 | 80x80 | 5 | stars, scatter | 0.83 | 13% | 4.9 | 42 | 5.5 |
+| 80 | 81x81 | 5 | surge, bombs | 0.73 | 50% | 1.8 | 28 | 2.1 |
+| 84 | 85x85 | 5 | slides, stars | 0.83 | 38% | 2.1 | 17 | 2.1 |
+| 89 | 90x90 | 5 | stars, rocks | 0.88 | 0% | 5.4 | 39 | 4.6 |
+| 90 | 91x91 | 5 | stars, bombs, fading | 0.67 | 50% | 2.6 | 22 | 2.9 |
+| 94 | 95x95 | 4 | fading, wildcard, surge | 0.62 | 13% | 3.6 | 22 | 2.7 |
+| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.8 | 38% | 3.0 | 34 | 2.1 |
 
-### Proxy skill 0.6 (good player)
+### Medium AI, proxy skill 0.6 (good player)
 
 | level | board | K | twists | AI skill | first-try wins | avg tries | avg plies | est. min |
 |---|---|---|---|---|---|---|---|---|
 | 1 | 2x2 | 2 | - | 0.05 | 100% | 1.0 | 3 | 0.1 |
-| 2 | 3x3 | 3 | - | 0.1 | 63% | 2.1 | 7 | 0.7 |
-| 3 | 4x4 | 3 | - | 0.15 | 100% | 1.0 | 5 | 0.2 |
-| 4 | 5x5 | 4 | - | 0.2 | 75% | 1.3 | 11 | 0.8 |
-| 5 | 6x6 | 4 | - | 0.25 | 100% | 1.0 | 12 | 0.5 |
-| 6 | 7x7 | 4 | - | 0.3 | 100% | 1.0 | 11 | 0.5 |
-| 7 | 8x8 | 5 | - | 0.28 | 38% | 2.3 | 19 | 4.1 |
-| 8 | 9x9 | 5 | - | 0.33 | 38% | 1.8 | 22 | 3.1 |
-| 9 | 10x10 | 5 | - | 0.38 | 13% | 3.1 | 35 | 7.4 |
-| 10 | 11x11 | 5 | rocks | 0.31 | 38% | 1.9 | 28 | 3.7 |
-| 14 | 15x15 | 5 | rocks | 0.41 | 63% | 1.4 | 33 | 2.1 |
-| 19 | 20x20 | 5 | rocks | 0.47 | 50% | 1.6 | 40 | 3.2 |
-| 20 | 21x21 | 5 | slides, scatter | 0.37 | 50% | 1.8 | 28 | 2.9 |
-| 24 | 25x25 | 5 | slides, scatter | 0.47 | 50% | 2.3 | 46 | 5.0 |
-| 29 | 30x30 | 5 | slides, scatter | 0.53 | 50% | 2.1 | 46 | 4.9 |
-| 30 | 31x31 | 5 | bombs, scatter | 0.43 | 75% | 1.5 | 26 | 2.0 |
-| 34 | 35x35 | 5 | bombs, scatter | 0.53 | 63% | 1.6 | 33 | 2.3 |
-| 39 | 40x40 | 5 | bombs, scatter | 0.59 | 63% | 2.0 | 52 | 4.3 |
-| 40 | 41x41 | 4 | wildcard, scatter | 0.34 | 75% | 1.9 | 25 | 2.0 |
-| 44 | 45x45 | 4 | wildcard, scatter | 0.44 | 25% | 3.1 | 18 | 2.4 |
-| 49 | 50x50 | 4 | wildcard, scatter | 0.5 | 63% | 1.8 | 18 | 1.4 |
-| 50 | 51x51 | 5 | surge, scatter | 0.55 | 75% | 1.3 | 33 | 1.9 |
-| 54 | 55x55 | 5 | surge, scatter | 0.65 | 25% | 2.6 | 22 | 4.9 |
-| 59 | 60x60 | 5 | surge, scatter | 0.71 | 13% | 4.1 | 43 | 7.9 |
-| 60 | 61x61 | 5 | fading, scatter | 0.49 | 38% | 1.6 | 38 | 3.3 |
-| 64 | 65x65 | 5 | fading, scatter | 0.59 | 13% | 2.4 | 41 | 5.2 |
-| 69 | 70x70 | 5 | fading, scatter | 0.65 | 25% | 2.6 | 46 | 6.3 |
-| 70 | 71x71 | 5 | stars, scatter | 0.67 | 38% | 1.9 | 45 | 3.4 |
-| 74 | 75x75 | 5 | stars, scatter | 0.77 | 50% | 2.4 | 32 | 3.3 |
-| 79 | 80x80 | 5 | stars, scatter | 0.83 | 38% | 2.5 | 44 | 4.2 |
-| 80 | 81x81 | 5 | surge, bombs | 0.73 | 63% | 1.6 | 30 | 2.3 |
-| 84 | 85x85 | 5 | slides, stars | 0.83 | 25% | 2.9 | 39 | 5.1 |
-| 89 | 90x90 | 5 | stars, rocks | 0.88 | 0% | 3.6 | 31 | 6.1 |
-| 90 | 91x91 | 5 | stars, bombs, fading | 0.67 | 63% | 1.9 | 24 | 2.2 |
-| 94 | 95x95 | 4 | fading, wildcard, surge | 0.62 | 13% | 2.6 | 18 | 1.9 |
-| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.8 | 50% | 2.5 | 25 | 2.2 |
+| 2 | 3x3 | 3 | - | 0 | 38% | 3.6 | 7 | 1.4 |
+| 3 | 4x4 | 3 | rocks | 0.15 | 100% | 1.0 | 6 | 0.3 |
+| 4 | 5x5 | 4 | bombs | 0.15 | 75% | 1.4 | 9 | 0.8 |
+| 5 | 6x6 | 4 | rocks | 0.25 | 88% | 1.1 | 11 | 0.6 |
+| 6 | 7x7 | 4 | bombs | 0.3 | 75% | 1.3 | 11 | 0.6 |
+| 7 | 8x8 | 5 | rocks, bombs | 0.28 | 50% | 1.6 | 21 | 2.5 |
+| 8 | 9x9 | 5 | rocks, bombs | 0.33 | 75% | 1.8 | 25 | 3.3 |
+| 9 | 10x10 | 5 | rocks, bombs | 0.38 | 50% | 2.0 | 34 | 3.9 |
+| 10 | 11x11 | 5 | slides | 0.31 | 75% | 1.3 | 26 | 1.8 |
+| 14 | 15x15 | 5 | slides | 0.41 | 75% | 1.3 | 28 | 1.6 |
+| 19 | 20x20 | 5 | slides | 0.47 | 38% | 2.0 | 40 | 4.3 |
+| 20 | 21x21 | 5 | rocks | 0.37 | 25% | 2.3 | 44 | 5.3 |
+| 24 | 25x25 | 5 | rocks | 0.47 | 63% | 1.9 | 39 | 3.9 |
+| 29 | 30x30 | 5 | rocks | 0.53 | 0% | 2.6 | 46 | 5.3 |
+| 30 | 31x31 | 5 | bombs, scatter | 0.43 | 75% | 1.4 | 38 | 2.4 |
+| 34 | 35x35 | 5 | bombs, scatter | 0.53 | 25% | 2.0 | 25 | 3.0 |
+| 39 | 40x40 | 5 | bombs, scatter | 0.59 | 38% | 2.0 | 46 | 3.9 |
+| 40 | 41x41 | 4 | wildcard, scatter | 0.34 | 50% | 1.6 | 20 | 1.5 |
+| 44 | 45x45 | 4 | wildcard, scatter | 0.44 | 38% | 2.5 | 19 | 2.0 |
+| 49 | 50x50 | 4 | wildcard, scatter | 0.5 | 50% | 2.0 | 21 | 1.7 |
+| 50 | 51x51 | 5 | surge, scatter | 0.55 | 13% | 2.9 | 31 | 5.5 |
+| 54 | 55x55 | 5 | surge, scatter | 0.65 | 63% | 1.6 | 24 | 2.4 |
+| 59 | 60x60 | 5 | surge, scatter | 0.71 | 25% | 3.3 | 44 | 5.5 |
+| 60 | 61x61 | 5 | fading, scatter | 0.49 | 63% | 1.8 | 34 | 3.1 |
+| 64 | 65x65 | 5 | fading, scatter | 0.59 | 50% | 1.5 | 33 | 2.6 |
+| 69 | 70x70 | 5 | fading, scatter | 0.65 | 63% | 2.3 | 48 | 4.9 |
+| 70 | 71x71 | 5 | stars, scatter | 0.67 | 63% | 1.8 | 32 | 3.1 |
+| 74 | 75x75 | 5 | stars, scatter | 0.77 | 63% | 1.9 | 29 | 2.5 |
+| 79 | 80x80 | 5 | stars, scatter | 0.83 | 13% | 3.0 | 41 | 5.9 |
+| 80 | 81x81 | 5 | surge, bombs | 0.73 | 75% | 1.3 | 30 | 1.5 |
+| 84 | 85x85 | 5 | slides, stars | 0.83 | 50% | 1.8 | 27 | 2.4 |
+| 89 | 90x90 | 5 | stars, rocks | 0.88 | 0% | 5.3 | 36 | 8.1 |
+| 90 | 91x91 | 5 | stars, bombs, fading | 0.67 | 25% | 3.4 | 24 | 3.6 |
+| 94 | 95x95 | 4 | fading, wildcard, surge | 0.62 | 38% | 2.6 | 15 | 1.5 |
+| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.8 | 63% | 2.0 | 27 | 1.6 |
+
+### Hard AI, proxy skill 0.6 (good player)
+
+| level | board | K | twists | AI skill | first-try wins | avg tries | avg plies | est. min |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2x2 | 2 | - | 0.05 | 100% | 1.0 | 3 | 0.1 |
+| 2 | 3x3 | 3 | - | 0 | 0% | 6.0 | - | 2.4 |
+| 3 | 4x4 | 3 | rocks | 0.25 | 100% | 1.0 | 6 | 0.3 |
+| 4 | 5x5 | 4 | bombs | 0.25 | 13% | 3.4 | 12 | 2.0 |
+| 5 | 6x6 | 4 | rocks | 0.35 | 50% | 2.4 | 12 | 2.4 |
+| 6 | 7x7 | 4 | bombs | 0.4 | 63% | 2.1 | 12 | 1.1 |
+| 7 | 8x8 | 5 | rocks, bombs | 0.38 | 38% | 3.5 | 23 | 8.0 |
+| 8 | 9x9 | 5 | rocks, bombs | 0.43 | 13% | 3.8 | 24 | 8.7 |
+| 9 | 10x10 | 5 | rocks, bombs | 0.48 | 13% | 4.3 | 27 | 9.6 |
+| 10 | 11x11 | 5 | slides | 0.41 | 0% | 3.8 | 40 | 9.4 |
+| 14 | 15x15 | 5 | slides | 0.51 | 63% | 2.0 | 44 | 4.3 |
+| 19 | 20x20 | 5 | slides | 0.57 | 50% | 2.9 | 47 | 5.6 |
+| 20 | 21x21 | 5 | rocks | 0.47 | 0% | 5.1 | 60 | 13.4 |
+| 24 | 25x25 | 5 | rocks | 0.57 | 38% | 3.1 | 48 | 7.8 |
+| 29 | 30x30 | 5 | rocks | 0.63 | 13% | 3.9 | 46 | 8.3 |
+| 30 | 31x31 | 5 | bombs, scatter | 0.53 | 50% | 1.8 | 36 | 3.1 |
+| 34 | 35x35 | 5 | bombs, scatter | 0.63 | 38% | 2.6 | 43 | 5.6 |
+| 39 | 40x40 | 5 | bombs, scatter | 0.69 | 13% | 3.3 | 38 | 5.3 |
+| 40 | 41x41 | 4 | wildcard, scatter | 0.44 | 13% | 3.8 | 21 | 3.3 |
+| 44 | 45x45 | 4 | wildcard, scatter | 0.54 | 25% | 3.4 | 23 | 2.9 |
+| 49 | 50x50 | 4 | wildcard, scatter | 0.6 | 50% | 1.8 | 20 | 1.5 |
+| 50 | 51x51 | 5 | surge, scatter | 0.65 | 13% | 2.9 | 34 | 5.1 |
+| 54 | 55x55 | 5 | surge, scatter | 0.75 | 38% | 2.4 | 21 | 3.6 |
+| 59 | 60x60 | 5 | surge, scatter | 0.81 | 25% | 4.0 | 47 | 8.1 |
+| 60 | 61x61 | 5 | fading, scatter | 0.59 | 25% | 2.9 | 25 | 5.0 |
+| 64 | 65x65 | 5 | fading, scatter | 0.69 | 38% | 2.3 | 30 | 4.2 |
+| 69 | 70x70 | 5 | fading, scatter | 0.75 | 0% | 4.1 | 48 | 9.6 |
+| 70 | 71x71 | 5 | stars, scatter | 0.77 | 63% | 1.8 | 38 | 3.2 |
+| 74 | 75x75 | 5 | stars, scatter | 0.87 | 25% | 3.1 | 29 | 4.1 |
+| 79 | 80x80 | 5 | stars, scatter | 0.92 | 0% | 4.6 | 45 | 6.9 |
+| 80 | 81x81 | 5 | surge, bombs | 0.83 | 38% | 2.4 | 26 | 3.2 |
+| 84 | 85x85 | 5 | slides, stars | 0.92 | 38% | 2.1 | 22 | 2.7 |
+| 89 | 90x90 | 5 | stars, rocks | 0.92 | 0% | 4.4 | 42 | 6.3 |
+| 90 | 91x91 | 5 | stars, bombs, fading | 0.77 | 63% | 2.1 | 30 | 2.7 |
+| 94 | 95x95 | 4 | fading, wildcard, surge | 0.72 | 50% | 2.0 | 16 | 1.2 |
+| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.9 | 25% | 3.1 | 50 | 2.6 |
+
+### Hard AI, proxy skill 0.85 (strong player)
+
+| level | board | K | twists | AI skill | first-try wins | avg tries | avg plies | est. min |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2x2 | 2 | - | 0.05 | 100% | 1.0 | 3 | 0.1 |
+| 2 | 3x3 | 3 | - | 0 | 0% | 6.0 | - | 2.4 |
+| 3 | 4x4 | 3 | rocks | 0.25 | 100% | 1.0 | 5 | 0.2 |
+| 4 | 5x5 | 4 | bombs | 0.25 | 25% | 3.3 | 14 | 1.9 |
+| 5 | 6x6 | 4 | rocks | 0.35 | 25% | 3.1 | 13 | 2.5 |
+| 6 | 7x7 | 4 | bombs | 0.4 | 38% | 3.0 | 13 | 1.7 |
+| 7 | 8x8 | 5 | rocks, bombs | 0.38 | 13% | 3.9 | 24 | 8.9 |
+| 8 | 9x9 | 5 | rocks, bombs | 0.43 | 38% | 3.5 | 29 | 9.0 |
+| 9 | 10x10 | 5 | rocks, bombs | 0.48 | 13% | 4.3 | 25 | 9.2 |
+| 10 | 11x11 | 5 | slides | 0.41 | 0% | 3.1 | 32 | 7.5 |
+| 14 | 15x15 | 5 | slides | 0.51 | 38% | 2.9 | 40 | 6.7 |
+| 19 | 20x20 | 5 | slides | 0.57 | 38% | 2.1 | 43 | 3.8 |
+| 20 | 21x21 | 5 | rocks | 0.47 | 13% | 3.6 | 56 | 10.1 |
+| 24 | 25x25 | 5 | rocks | 0.57 | 13% | 3.8 | 54 | 10.1 |
+| 29 | 30x30 | 5 | rocks | 0.63 | 38% | 2.9 | 35 | 5.7 |
+| 30 | 31x31 | 5 | bombs, scatter | 0.53 | 63% | 1.5 | 36 | 3.0 |
+| 34 | 35x35 | 5 | bombs, scatter | 0.63 | 50% | 2.0 | 41 | 3.2 |
+| 39 | 40x40 | 5 | bombs, scatter | 0.69 | 38% | 3.6 | 57 | 8.4 |
+| 40 | 41x41 | 4 | wildcard, scatter | 0.44 | 38% | 3.1 | 31 | 2.9 |
+| 44 | 45x45 | 4 | wildcard, scatter | 0.54 | 50% | 2.0 | 28 | 1.5 |
+| 49 | 50x50 | 4 | wildcard, scatter | 0.6 | 50% | 1.8 | 18 | 1.2 |
+| 50 | 51x51 | 5 | surge, scatter | 0.65 | 25% | 3.5 | 30 | 7.2 |
+| 54 | 55x55 | 5 | surge, scatter | 0.75 | 50% | 1.6 | 30 | 2.7 |
+| 59 | 60x60 | 5 | surge, scatter | 0.81 | 25% | 2.6 | 43 | 5.5 |
+| 60 | 61x61 | 5 | fading, scatter | 0.59 | 25% | 2.3 | 32 | 4.3 |
+| 64 | 65x65 | 5 | fading, scatter | 0.69 | 25% | 3.3 | 39 | 7.2 |
+| 69 | 70x70 | 5 | fading, scatter | 0.75 | 38% | 3.5 | 43 | 8.2 |
+| 70 | 71x71 | 5 | stars, scatter | 0.77 | 88% | 1.1 | 37 | 1.9 |
+| 74 | 75x75 | 5 | stars, scatter | 0.87 | 38% | 2.9 | 28 | 3.9 |
+| 79 | 80x80 | 5 | stars, scatter | 0.92 | 13% | 4.5 | 45 | 5.9 |
+| 80 | 81x81 | 5 | surge, bombs | 0.83 | 63% | 1.8 | 37 | 2.5 |
+| 84 | 85x85 | 5 | slides, stars | 0.92 | 25% | 2.1 | 26 | 3.4 |
+| 89 | 90x90 | 5 | stars, rocks | 0.92 | 13% | 4.8 | 60 | 8.5 |
+| 90 | 91x91 | 5 | stars, bombs, fading | 0.77 | 25% | 2.4 | 20 | 2.4 |
+| 94 | 95x95 | 4 | fading, wildcard, surge | 0.72 | 13% | 4.1 | 16 | 2.5 |
+| 99 | 100x100 | 4 | rocks, slides, bombs, surge, wildcard | 0.9 | 38% | 3.9 | 50 | 4.1 |
 
 ## 4. Slowest single move seen in full games
 
-- 4 games on the level 99 board (100x100, all twists, expert vs perfect vs wildcard): **0.3 ms**
-- every move of sections 1-3 (thousands of games, all board sizes): **35.0 ms**
-- 4 games perfect vs perfect on an empty 100x100 board: **4.4 ms**
+- 4 games on the level 99 board (100x100, all twists, expert vs perfect vs wildcard): **0.4 ms**
+- every move of sections 1-3 (thousands of games, all board sizes): **35.3 ms**
+- 4 games perfect vs perfect on an empty 100x100 board: **3.3 ms**
 
-Total run time 32 s.
+Total run time 54 s.

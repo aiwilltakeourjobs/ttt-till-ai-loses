@@ -2,7 +2,7 @@
 // 1. each difficulty vs random players   2. round robin between difficulties
 // 3. a "player proxy" run through the real level list   4. per-move timing during real 100x100 games
 
-import { createBoard, canLand, rng32, EMPTY, chooseMove, DIFFICULTY, levelConfig, ddaSkill, playGame } from '../../src/ai/index.js';
+import { createBoard, canLand, rng32, EMPTY, chooseMove, DIFFICULTY, levelConfig, skillFor, playGame } from '../../src/ai/index.js';
 
 const NAMES = Object.keys(DIFFICULTY);
 const r = rng32(2026);
@@ -13,7 +13,7 @@ const timed = (fn) => (...a) => {
   slowest = Math.max(slowest, performance.now() - t);
   return v;
 };
-const ai = (skill, style) => timed((b, R, p, ctx) => chooseMove(b, R, p, { skill, style, rng: r, movesLeft: ctx.movesLeft }).index);
+const ai = (skill, style, mode) => timed((b, R, p, ctx) => chooseMove(b, R, p, { skill, style, mode, rng: r, movesLeft: ctx.movesLeft }).index);
 const uniformRandom = (b) => {
   const free = [];
   for (let i = 0; i < b.cells.length; i++) if (canLand(b, i)) free.push(i);
@@ -85,12 +85,14 @@ for (const [size, K, games] of [[3, 3, 40], [9, 5, 40], [15, 5, 40]]) {
 
 // 3. level run ------------------------------------------------------------
 console.log('\n## 3. Player proxies through the real level list\n');
-console.log('A proxy is the AI at a fixed skill playing X (it is not a human). Each level is retried with the');
-console.log('dynamic difficulty from levels.js (AI skill -0.07 per loss in a row) until won, max 6 tries. 8 runs per level.');
+console.log('A proxy is the AI at a fixed skill playing X (it is not a human). The AI plays the chosen opponent mode');
+console.log('(Easy / Medium / Hard, skillFor in levels.js). Each level is retried with the dynamic difficulty');
+console.log('(AI skill -0.07 per loss in a row; Hard never drops below the Medium skill) until won, max 6 tries. 8 runs per level.');
+console.log('Medium and Hard block every one-move win whatever the skill, so a lost board is lost to a real plan.');
 console.log('Plies = placements in the winning game, both sides. Time estimate = 4 s per player move + 1 s per AI move.\n');
 const SAMPLE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 19, 20, 24, 29, 30, 34, 39, 40, 44, 49, 50, 54, 59, 60, 64, 69, 70, 74, 79, 80, 84, 89, 90, 94, 99];
-for (const proxySkill of [0.35, 0.6]) {
-  console.log(`\n### Proxy skill ${proxySkill} (${proxySkill < 0.5 ? 'casual player' : 'good player'})\n`);
+for (const [mode, proxySkill] of [['easy', 0.35], ['medium', 0.35], ['medium', 0.6], ['hard', 0.6], ['hard', 0.85]]) {
+  console.log(`\n### ${mode[0].toUpperCase() + mode.slice(1)} AI, proxy skill ${proxySkill} (${proxySkill < 0.5 ? 'casual player' : proxySkill < 0.8 ? 'good player' : 'strong player'})\n`);
   console.log('| level | board | K | twists | AI skill | first-try wins | avg tries | avg plies | est. min |');
   console.log('|---|---|---|---|---|---|---|---|---|');
   for (const L of SAMPLE) {
@@ -100,8 +102,8 @@ for (const proxySkill of [0.35, 0.6]) {
       let losses = 0;
       for (let attempt = 1; attempt <= 6; attempt++) {
         const cfg = levelConfig(L, 1);
-        const skill = ddaSkill(cfg.aiSkill, losses);
-        const agents = { 1: ai(proxySkill), 2: ai(skill), 3: ai(cfg.wildcardSkill, cfg.wildcardStyle) };
+        const skill = skillFor(L, mode, losses, cfg.twists);
+        const agents = { 1: ai(proxySkill), 2: ai(skill, undefined, mode), 3: ai(cfg.wildcardSkill, cfg.wildcardStyle) };
         const out = playGame(cfg, agents);
         tries++;
         const humanMoves = Math.ceil(out.plies / cfg.players.length);
@@ -115,7 +117,7 @@ for (const proxySkill of [0.35, 0.6]) {
       }
     }
     const cfg = levelConfig(L, 1);
-    console.log(`| ${L} | ${cfg.size}x${cfg.size} | ${cfg.winLength} | ${cfg.twists.join(', ') || '-'} | ${cfg.aiSkill} | ${pct(first, runs)} | ${(tries / runs).toFixed(1)} | ${cleared ? (plies / cleared).toFixed(0) : '-'} | ${(minutes / runs).toFixed(1)} |`);
+    console.log(`| ${L} | ${cfg.size}x${cfg.size} | ${cfg.winLength} | ${cfg.twists.join(', ') || '-'} | ${skillFor(L, mode, 0, cfg.twists)} | ${pct(first, runs)} | ${(tries / runs).toFixed(1)} | ${cleared ? (plies / cleared).toFixed(0) : '-'} | ${(minutes / runs).toFixed(1)} |`);
   }
 }
 

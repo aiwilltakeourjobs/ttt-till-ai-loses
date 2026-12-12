@@ -12,10 +12,12 @@ export const AI = 2;       // O
 export const WILDCARD = 3; // the third player (band 4 and some later levels)
 
 export const MAX_LEVEL = 99;
+// Band 0 is not plain tic-tac-toe after the first two boards: rocks from board 3, bombs from
+// board 4 (see EARLY), so every band from 10 on brings a twist the player has not met yet.
 export const BANDS = [
   { from: 1, name: 'Classic', twist: null },
-  { from: 10, name: 'Rocks', twist: 'rocks' },
-  { from: 20, name: 'Slides', twist: 'slides' },
+  { from: 10, name: 'Slides', twist: 'slides' },
+  { from: 20, name: 'Boulders', twist: 'rocks' },
   { from: 30, name: 'Bombs', twist: 'bombs' },
   { from: 40, name: 'Wildcard', twist: 'wildcard' },
   { from: 50, name: 'Surge', twist: 'surge' },
@@ -24,6 +26,11 @@ export const BANDS = [
   { from: 80, name: 'Remix', twist: 'remix2' },
   { from: 90, name: 'Grand Board', twist: 'remix3' },
 ];
+// Boards 1-9: a taste of rocks and bombs, a few of each, placed by hand-tuned counts.
+const EARLY = {
+  3: { rocks: 2 }, 4: { bombs: 2 }, 5: { rocks: 3 }, 6: { bombs: 3 },
+  7: { rocks: 3, bombs: 2 }, 8: { rocks: 4, bombs: 2 }, 9: { rocks: 4, bombs: 3 },
+};
 const REMIX_POOL = ['rocks', 'slides', 'bombs', 'surge', 'fading', 'stars'];
 const FINAL_TWISTS = ['rocks', 'slides', 'bombs', 'surge', 'wildcard'];
 
@@ -36,10 +43,32 @@ export const isIntro = (level) => level >= 10 && level % 10 === 0;
 /** Moves each side gets before the board is called a draw (small boards just fill up). */
 export const moveCapFor = (size) => (size <= 7 ? 0 : 35);
 
-const EARLY_SKILL = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.28, 0.33, 0.38]; // dip at 8x8: first 5-in-a-row board
+// 3x3 at 0: it still blocks every one-move win on Medium, but its quiet moves are a beginner's,
+// so a fork can beat it (classic tic-tac-toe is a draw against perfect defence).
+const EARLY_SKILL = [0, 0.05, 0, 0.15, 0.15, 0.25, 0.3, 0.28, 0.33, 0.38]; // dip at 8x8: first 5-in-a-row board
 
-/** Base AI skill for a level, before dynamic difficulty (see ddaSkill). */
-export function aiSkillFor(level, twists = twistsFor(level)) {
+export { MODES } from './ai.js';
+export const DEFAULT_MODE = 'medium';
+
+/**
+ * AI skill for a level and opponent mode, before dynamic difficulty (see ddaSkill).
+ * The mode also changes what the AI is allowed to do (paramsFor in ai.js): pass it to chooseMove.
+ */
+export function aiSkillFor(level, twists = twistsFor(level), mode = DEFAULT_MODE) {
+  const base = baseSkill(level, twists);
+  mode = aiModeFor(level, mode);
+  if (mode === 'easy') return Math.max(0, Math.round((base - 0.12) * 100) / 100);
+  if (mode === 'hard') return Math.round(Math.min(0.92, base + 0.1) * 100) / 100;
+  return base;
+}
+
+/**
+ * The AI mode a board is really played with. The 2x2 and 3x3 warm-up boards play Hard as Medium:
+ * 3x3 against an AI that defends forks is always a draw, and a draw never moves you on.
+ */
+export const aiModeFor = (level, mode = DEFAULT_MODE) => (mode === 'hard' && level <= 2 ? 'medium' : mode);
+
+function baseSkill(level, twists) {
   if (level < 10) return EARLY_SKILL[level];
   const k = bandOf(level), j = level % 10;
   let s = 0.3 + 0.06 * k + 0.012 * j;
@@ -50,9 +79,19 @@ export function aiSkillFor(level, twists = twistsFor(level)) {
   return Math.round(Math.min(0.88, s) * 100) / 100;
 }
 
-/** After losses on the same level the AI quietly gets weaker. Resets on a win. */
-export const ddaSkill = (skill, lossesInARow) =>
-  Math.max(0.1, Math.round((skill - 0.07 * lossesInARow) * 100) / 100);
+/**
+ * After losses on the same level the AI quietly gets weaker. Resets on a win.
+ * floor: never below this (Hard keeps at least the Medium skill, so a Hard badge means Hard).
+ * Medium and Hard still block every one-move win whatever the skill (paramsFor).
+ */
+export const ddaSkill = (skill, lossesInARow, floor = 0.1) =>
+  Math.max(Math.min(floor, skill), Math.round((skill - 0.07 * lossesInARow) * 100) / 100);
+
+/** The skill a board is played at: mode + dynamic difficulty. */
+export function skillFor(level, mode = DEFAULT_MODE, lossesInARow = 0, twists = twistsFor(level)) {
+  const s = aiSkillFor(level, twists, mode);
+  return ddaSkill(s, lossesInARow, mode === 'hard' ? aiSkillFor(level, twists, 'medium') : 0.1);
+}
 
 export function twistsFor(level) {
   const band = BANDS[bandOf(level)];
@@ -68,6 +107,12 @@ export function twistsFor(level) {
       if ((pick === 'stars' && t.includes('wildcard')) || (pick === 'wildcard' && t.includes('stars'))) continue;
       t.push(pick);
     }
+    return t;
+  }
+  if (level < 10) {
+    const e = EARLY[level];
+    if (e?.rocks) t.push('rocks');
+    if (e?.bombs) t.push('bombs');
     return t;
   }
   if (band.twist) t.push(band.twist);
@@ -106,6 +151,7 @@ function buildBoard(level, size, twists, seed) {
   const b = createBoard(size);
   if (size < 11 && !twists.length) return b;
   const r = rng32((level * 1000003) ^ seed);
+  if (level < 10) return buildEarly(b, EARLY[level], r);
   const j = level % 10;
   const N = size * size;
   const c = (size - 1) >> 1;
@@ -126,9 +172,9 @@ function buildBoard(level, size, twists, seed) {
     }
   };
 
-  // Rocks: small boulder clusters.
+  // Rocks: small boulder clusters (the Boulders band grows from 5% to ~8% of the board).
   let rockDensity = 0;
-  if (twists.includes('rocks')) rockDensity = level < 20 ? 0.04 + 0.004 * j : 0.06;
+  if (twists.includes('rocks')) rockDensity = level < 30 ? 0.05 + 0.003 * j : 0.06;
   else if (twists.includes('scatter')) rockDensity = 0.02;
   let rocks = Math.round(N * rockDensity);
   while (rocks > 0) {
@@ -146,9 +192,9 @@ function buildBoard(level, size, twists, seed) {
   // Slides: short arrow strips that end on a rock "bumper".
   if (twists.includes('slides')) {
     const strips = Math.max(4, Math.round(N / 110));
-    const dirs = level < 25 && level >= 20 ? [T_DOWN] : [T_DOWN, T_DOWN, T_UP, T_LEFT, T_RIGHT];
+    const dirs = level < 15 && level >= 10 ? [T_DOWN] : [T_DOWN, T_DOWN, T_UP, T_LEFT, T_RIGHT];
     const step = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
-    for (let s = 0; s < strips; s++) {
+    for (let s = 0, made = 0; made < strips && s < strips * 6; s++) {
       const t = dirs[Math.floor(r() * dirs.length)];
       const len = 3 + Math.floor(r() * 4);
       const start = randFree();
@@ -166,6 +212,7 @@ function buildBoard(level, size, twists, seed) {
       const bumper = cells.pop();
       place(b, bumper, ROCK);
       for (const i of cells) b.tiles[i] = t;
+      made++;
     }
   }
 
@@ -199,6 +246,43 @@ function buildBoard(level, size, twists, seed) {
       place(b, i, 1);
       place(b, j2, 2);
     }
+  }
+  return b;
+}
+
+/**
+ * Boards 1-9: a few single rocks / bombs. Never on the centre cells (the first move stays free),
+ * never two features side by side, and rocks never cut the board so no line of K can be made.
+ */
+function buildEarly(b, e, r) {
+  const n = b.w, N = n * n;
+  const lo = Math.floor((n - 1) / 2), hi = Math.ceil((n - 1) / 2);
+  const centre = (i) => { const x = i % n, y = (i / n) | 0; return x >= lo && x <= hi && y >= lo && y <= hi; };
+  const taken = new Set();
+  const ok = (i) => {
+    if (centre(i) || taken.has(i)) return false;
+    const x0 = i % n, y0 = (i / n) | 0;
+    for (const q of taken) if (Math.max(Math.abs((q % n) - x0), Math.abs(((q / n) | 0) - y0)) <= 1) return false;
+    return true;
+  };
+  const pick = () => {
+    for (let t = 0; t < 400; t++) {
+      const i = Math.floor(r() * N);
+      if (ok(i)) return i;
+    }
+    return -1;
+  };
+  for (let k = 0; k < (e.rocks || 0); k++) {
+    const i = pick();
+    if (i < 0) break;
+    taken.add(i);
+    place(b, i, ROCK);
+  }
+  for (let k = 0; k < (e.bombs || 0); k++) {
+    const i = pick();
+    if (i < 0) break;
+    taken.add(i);
+    b.tiles[i] = T_BOMB;
   }
   return b;
 }

@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
 import cg from '@cg';
 import { MAX_LEVEL, sizeFor } from '../ai/index.js';
-import { getSave, persist, totalStars } from '../save.js';
+import { getSave, persist, totalStars, hardWins } from '../save.js';
 import { THEMES, SKINS, themeUnlocked, skinUnlocked, currentTheme, currentSkin, buildBoardTextures, buildSwatch, bakePieceTex, hex } from '../theme.js';
 import { isMuted, isSiteMuted, toggleSound, toggleMusic, musicOn, syncMusic } from '../sound.js';
-import { button, card, hstack, iconButton, text, blocker, vstack } from '../ui.js';
+import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge } from '../ui.js';
 import { layout, updateLayout, tap, font } from '../layout.js';
 
 // Menu: for returning players. One big button back into play.
@@ -70,13 +70,32 @@ export class MenuScene extends Phaser.Scene {
     const lv = button(this, 0, 0, 'Levels', () => this.scene.start('Levels'), { width: half, color: 'blue', size: 28, icon: 'i_menuGrid' });
     const st = button(this, 0, 0, 'Style', () => this.openStyle(), { width: half, color: 'yellow', size: 28 });
 
+    // choose your opponent: applies from the next board (a board in progress keeps its own)
+    const oppT = text(this, 0, 0, 'Choose your opponent', font(24, 15), '#ffffff', { fontStyle: '700' });
+    const picker = modePicker(this, bw, () => s.mode, (m) => { s.mode = m; persist(); }, { dark: true });
+
     const best = s.best > 0 ? `Biggest board conquered: ${s.best + 1}×${s.best + 1}` : 'Conquer every board from 2×2 to 100×100';
     const bestT = text(this, 0, 0, best, font(26, 15), '#ffffff', { wordWrap: { width: W - 60 } });
-    const starsT = text(this, 0, 0, `★ ${totalStars()} / ${MAX_LEVEL * 3}`, font(24, 15), '#ffd23f', { fontStyle: '700' });
+    const starsT = text(this, 0, 0, `★ ${totalStars()}`, font(24, 15), '#ffd23f', { fontStyle: '700' });
+    const hw = hardWins();
+    let profile = starsT;
+    if (hw > 0) {
+      // the Hard badge on the profile line: how many boards were won with the opponent on Hard
+      const bs = Math.round(starsT.height * 1.05);
+      const hb = hardBadge(this, 0, 0, bs);
+      const ht = text(this, 0, 0, `${hw} won on Hard`, font(24, 15), '#ff8a8f', { fontStyle: '700' });
+      profile = this.add.container(0, 0);
+      const wTot = starsT.width + 28 + bs + 8 + ht.width;
+      starsT.setPosition(-wTot / 2 + starsT.width / 2, 0);
+      hb.setPosition(-wTot / 2 + starsT.width + 28 + bs / 2, 0);
+      ht.setPosition(wTot / 2 - ht.width / 2, 0);
+      profile.add([starsT, hb, ht]);
+      profile.setSize(wTot, Math.max(bs, starsT.height));
+    }
 
     // everything in one column, centred in the space under the icon buttons
     const gap = Math.round(22 * Math.min(layout.ui, 1.3));
-    let col = vstack(this, [logo, layout.portrait ? 40 : 10, main, [lv, st], 6, bestT, starsT], { gap, hgap: 20 });
+    let col = vstack(this, [logo, layout.portrait ? 40 : 10, main, [lv, st], 4, oppT, picker, 4, bestT, profile], { gap, hgap: 20 });
     let top = pad + ib + 10;
     let avail = H - top - pad;
     if (col.height > avail && !layout.portrait) {
@@ -85,10 +104,13 @@ export class MenuScene extends Phaser.Scene {
       col.destroy();
       logo.setScale(Math.min(1, (W / 2 - 40) / 560));
       logo.setSize(560 * logo.scale, 170 * logo.scale);
-      const right = vstack(this, [main, [lv, st], bestT, starsT], { gap: Math.round(gap * 0.7), hgap: 20 });
+      const right = vstack(this, [main, [lv, st], oppT, picker, bestT, profile], { gap: Math.round(gap * 0.6), hgap: 20 });
       col = hstack(this, [vstack(this, [logo]), right], 40);
       top = pad;
       avail = H - 2 * pad;
+      // the right column now starts at the top: the sound buttons move to the free corner over the logo
+      snd.setPosition(pad + ib / 2, pad + ib / 2);
+      mus.setPosition(pad * 2 + ib * 1.5, pad + ib / 2);
     }
     const sc = Math.min(1, avail / col.height, (W - 24) / col.width);
     col.setScale(sc).setPosition(W / 2, top + avail / 2);

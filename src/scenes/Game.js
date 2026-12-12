@@ -1,13 +1,13 @@
 import Phaser from 'phaser';
 import cg from '@cg';
 import {
-  levelConfig, applyMove, undoMove, cloneBoard, chooseMove, resolveLanding, canLand, winningLine, checkWinAt, ddaSkill,
+  levelConfig, applyMove, undoMove, cloneBoard, chooseMove, resolveLanding, canLand, winningLine, checkWinAt, skillFor, aiModeFor,
   hasEmpty, PLAYER, AI, WILDCARD, EMPTY, ROCK, STAR, T_PLAIN, T_BOMB, T_SURGE, T_DOWN, T_UP, T_LEFT, T_RIGHT, MAX_LEVEL,
 } from '../ai/index.js';
 import {
   CELL, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
 } from '../config.js';
-import { getSave, persist, setStars } from '../save.js';
+import { getSave, persist, setStars, setHardWin } from '../save.js';
 import { layout, updateLayout } from '../layout.js';
 import { currentTheme, playerColor, hex } from '../theme.js';
 import { sfx, haptic, duckMusic } from '../sound.js';
@@ -15,7 +15,7 @@ import { text } from '../ui.js';
 
 const PIECE_TEX = { 1: 'pX', 2: 'pO', 3: 'pW' };
 // Bump when levelConfig() would build a different board for the same level: old saved runs are then dropped.
-const RUN_GEN = 2;
+const RUN_GEN = 3;
 const ARROW_ANGLE = { [T_DOWN]: 90, [T_UP]: -90, [T_LEFT]: 180, [T_RIGHT]: 0 };
 const ARROW_STEP = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
 const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, piece: 5, mark: 6, ghost: 7, fx: 8 };
@@ -49,7 +49,11 @@ export class GameScene extends Phaser.Scene {
     this.K = this.cfg.winLength;
     this.world = this.n * CELL;
     const streak = this.level === s.next ? s.lossStreak : 0;
-    this.skill = ddaSkill(this.cfg.aiSkill, streak);
+    // the opponent is fixed for the whole board: a board in progress keeps the mode it started with,
+    // a change in Settings applies from the next board
+    this.mode = this.resume && s.run.mode ? s.run.mode : s.mode;
+    this.aiMode = aiModeFor(this.level, this.mode);
+    this.skill = skillFor(this.level, this.mode, streak, this.cfg.twists);
 
     this.order = this.cfg.players;
     this.turnIdx = 0;
@@ -122,7 +126,7 @@ export class GameScene extends Phaser.Scene {
         scene: this,
         winLevel: () => this.debugWin(),
         goto: (level) => this.restartAt(level),
-        state: () => ({ level: this.level, size: this.n, K: this.K, state: this.state, turn: this.current, made: this.made, skill: this.skill, zoom: this.cameras.main.zoom }),
+        state: () => ({ level: this.level, size: this.n, K: this.K, state: this.state, turn: this.current, made: this.made, mode: this.mode, skill: this.skill, zoom: this.cameras.main.zoom }),
       };
     }
   }
@@ -851,6 +855,7 @@ export class GameScene extends Phaser.Scene {
     if (this.over || this.current !== who) return;
     const m = chooseMove(this.board, this.rules, who, {
       skill: who === AI ? this.skill : this.cfg.wildcardSkill,
+      mode: who === AI ? this.aiMode : undefined,
       style: who === WILDCARD ? this.cfg.wildcardStyle : undefined,
       movesLeft: this.movesLeft,
       focus: who === AI ? this.lastMove[PLAYER] : -1,
@@ -862,12 +867,18 @@ export class GameScene extends Phaser.Scene {
 
   // --------------------------------------------------------------- threats
 
-  /** Cells where someone wins with their next placement (pulse + HUD arrows). */
+  /**
+   * Cells where an opponent wins with their next placement (pulse + HUD arrows). Your own
+   * winning cells only with the "Show my winning moves" setting: by default the game shows
+   * what you must block, never plays itself.
+   */
   updateThreats() {
     const b = this.board, n = this.n;
     const seen = new Set();
     const out = [];
+    const mine = getSave().settings.myThreats;
     for (const p of this.order) {
+      if (p === PLAYER && !mine) continue;
       for (let i = 0; i < b.cells.length; i++) {
         const v = b.cells[i];
         if (v !== p && v !== STAR) continue;
@@ -953,7 +964,7 @@ export class GameScene extends Phaser.Scene {
   saveRun() {
     const s = getSave();
     if (this.over) return;
-    s.run = { level: this.level, gen: RUN_GEN, seed: 1, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
+    s.run = { level: this.level, gen: RUN_GEN, seed: 1, mode: this.mode, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
     persist();
   }
 
@@ -1002,7 +1013,7 @@ export class GameScene extends Phaser.Scene {
     s.run = null;
     s.stats.games++;
     s.stats.playMs += Math.round(this.time.now - this.startTime);
-    const result = { end: r.end, why: r.why, level: this.level, size: this.n, boss: this.cfg.boss, stars: 0, newBest: false, losses: 0 };
+    const result = { end: r.end, why: r.why, level: this.level, size: this.n, boss: this.cfg.boss, stars: 0, newBest: false, losses: 0, mode: this.mode, hard: false, hardNew: false };
 
     if (r.end === 'win') {
       const line = winningLine(this.board, r.cell, PLAYER, this.K) ?? [r.cell];
@@ -1016,6 +1027,10 @@ export class GameScene extends Phaser.Scene {
       s.lossStreak = 0;
       s.attempt = 0;
       setStars(this.level, result.stars);
+      if (this.mode === 'hard') {
+        result.hard = true;
+        result.hardNew = setHardWin(this.level);
+      }
       s.stats.wins++;
       cg.reportProgress((s.best / MAX_LEVEL) * 100);
       if (this.cfg.boss || this.level === MAX_LEVEL) cg.happytime();

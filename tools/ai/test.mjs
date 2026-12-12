@@ -4,8 +4,9 @@
 import {
   createBoard, cloneBoard, place, applyMove, undoMove, resolveLanding, checkWinAt, winningLine, canLand, rng32,
   EMPTY, ROCK, STAR, T_BOMB, T_SURGE, T_DOWN, T_RIGHT,
-  chooseMove, DIFFICULTY, levelConfig, playGame,
+  chooseMove, DIFFICULTY, levelConfig, playGame, paramsFor, skillFor, aiSkillFor, aiModeFor, twistsFor, isBoss, MODES, MAX_LEVEL,
 } from '../../src/ai/index.js';
+import { migrate, sanitize, SAVE_VERSION } from '../../src/save-schema.js';
 
 let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => {
@@ -168,6 +169,98 @@ function tacticalPosition(size, K, owner, other, r) {
     if (skill === 'novice') console.log(`info  blocks immediate losses [novice] ${ok}/${total} (by design it sometimes misses)`);
     else check(`blocks immediate losses [${skill}]`, ok === total, `${ok}/${total}`);
   }
+}
+
+// ------------------------------------------------ opponent modes: honest losses
+{
+  // Medium and Hard never skip a one-move block, at any skill the game can reach
+  // (every level, every loss streak of the dynamic difficulty, plus the raw extremes).
+  let bad = 0;
+  for (const mode of ['medium', 'hard']) {
+    for (let L = 1; L <= MAX_LEVEL; L++) {
+      for (const losses of [0, 1, 3, 10, 50]) if (paramsFor(skillFor(L, mode, losses), aiModeFor(L, mode)).blockChance !== 1) bad++;
+    }
+    for (const sk of [0, 0.01, 0.1, 0.5, 1]) if (paramsFor(sk, mode).blockChance !== 1) bad++;
+  }
+  check('Medium / Hard: block chance is 1 on every level and loss streak', bad === 0, `${bad} misses`);
+
+  const r = rng32(1234);
+  const sizes = [[3, 3], [4, 3], [5, 4], [6, 4], [7, 4], [9, 5], [15, 5], [40, 5]];
+  for (const mode of ['medium', 'hard']) {
+    let ok = 0, total = 0;
+    for (const sk of [0, 0.05, 0.1, 0.3, 0.6, 0.92]) {
+      for (const [size, K] of sizes) {
+        for (let t = 0; t < 6; t++) {
+          const pos = tacticalPosition(size, K, 1, 2, r);
+          if (!pos) continue;
+          total++;
+          const m = chooseMove(pos.b, pos.R, 2, { skill: sk, mode, rng: r });
+          if (m && m.index === pos.gap) ok++;
+        }
+      }
+    }
+    check(`never skips a 1-move block [${mode}, skills 0-0.92]`, ok === total, `${ok}/${total}`);
+  }
+  {
+    // Easy is allowed to miss: it should, sometimes, but not most of the time
+    let ok = 0, total = 0;
+    for (let t = 0; t < 200; t++) {
+      const pos = tacticalPosition(7, 4, 1, 2, r);
+      if (!pos) continue;
+      total++;
+      const m = chooseMove(pos.b, pos.R, 2, { skill: skillFor(6, 'easy'), mode: 'easy', rng: r });
+      if (m && m.index === pos.gap) ok++;
+    }
+    check('Easy blocks most threats but misses some', ok < total && ok > total * 0.5, `${ok}/${total} blocked`);
+  }
+  {
+    let order = 0, floor = 0;
+    for (let L = 1; L <= MAX_LEVEL; L++) {
+      const e = aiSkillFor(L, undefined, 'easy'), m = aiSkillFor(L, undefined, 'medium'), h = aiSkillFor(L, undefined, 'hard');
+      if (!(e <= m && m <= h)) order++;
+      if (skillFor(L, 'hard', 20) < skillFor(L, 'medium', 0)) floor++;
+    }
+    check('skill: Easy <= Medium <= Hard on every level; Hard never drops below Medium', order === 0 && floor === 0, `${order} / ${floor}`);
+    check('the 2x2 and 3x3 warm-ups play Hard as Medium', aiModeFor(2, 'hard') === 'medium' && aiModeFor(3, 'hard') === 'hard' && MODES.join() === 'easy,medium,hard');
+  }
+}
+
+// --------------------------------------------------------------- level order
+{
+  const first = [...Array(MAX_LEVEL).keys()].map((k) => k + 1).find((L) => twistsFor(L).some((t) => t === 'rocks' || t === 'bombs'));
+  let plain = 0;
+  for (let L = 3; L <= 10; L++) if (!twistsFor(L).filter((t) => t !== 'scatter').length) plain++;
+  check('first twist board (rocks or bombs) by board 4; boards 3-10 all have a twist', first <= 4 && plain === 0, `first ${first}`);
+  let bosses = 0;
+  for (let L = 1; L <= MAX_LEVEL; L++) if (isBoss(L) !== (L % 10 === 9) || (isBoss(L) && levelConfig(L).first !== 2)) bosses++;
+  check('a boss (AI first) on every 10th board', bosses === 0);
+  let bad = 0;
+  for (let L = 3; L <= 9; L++) {
+    const c = levelConfig(L), n = c.size, b = c.board;
+    const lo = Math.floor((n - 1) / 2), hi = Math.ceil((n - 1) / 2);
+    let features = 0;
+    for (let i = 0; i < b.cells.length; i++) {
+      const has = b.cells[i] === ROCK || b.tiles[i] === T_BOMB;
+      if (!has) continue;
+      features++;
+      const x = i % n, y = (i / n) | 0;
+      if (x >= lo && x <= hi && y >= lo && y <= hi) bad++;
+    }
+    if (!features) bad++;
+  }
+  check('boards 3-9: a few rocks / bombs, never on the centre cells', bad === 0);
+}
+
+// -------------------------------------------------------------------- saves
+{
+  const v1 = { v: 1, best: 12, next: 13, stars: '332211', settings: { music: 0.3, sfx: false, threatArrows: true, aimConfirm: 'off' } };
+  const m = migrate(v1);
+  check('save v1 -> v2: Medium, no Hard wins, own threats off, old settings kept', m.v === SAVE_VERSION && m.mode === 'medium' && m.hard === ''
+    && m.settings.myThreats === false && m.settings.threatArrows === true && m.settings.sfx === false && m.settings.aimConfirm === 'off' && m.best === 12);
+  const f = migrate(null);
+  check('fresh save: Medium, AI threats on, own threats off', f.mode === 'medium' && f.settings.threatArrows && !f.settings.myThreats);
+  const bad2 = sanitize({ v: 2, mode: 'nightmare', hard: '1x1', run: { level: 3, moves: [], mode: 'hard' } });
+  check('save: unknown mode -> Medium, broken Hard marks dropped, a run keeps its mode', bad2.mode === 'medium' && bad2.hard === '' && bad2.run.mode === 'hard');
 }
 
 // --------------------------------------------- perfect play: exhaustive trees

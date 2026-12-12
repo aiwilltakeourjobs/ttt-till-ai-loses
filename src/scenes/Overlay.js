@@ -4,7 +4,7 @@ import { MAX_LEVEL } from '../ai/index.js';
 import { FIRST_AD_LEVEL, SKIP_AFTER_LOSSES } from '../config.js';
 import { getSave, persist, markSkipped } from '../save.js';
 import { toggleSound, toggleMusic, isMuted, musicOn, isSiteMuted, sfx } from '../sound.js';
-import { blocker, button, card, hstack, starsRow, text, vstack } from '../ui.js';
+import { blocker, button, card, hstack, starsRow, text, vstack, modePicker, hardBadge, MODE_INFO } from '../ui.js';
 import { layout, tap, font } from '../layout.js';
 
 const TWISTS = {
@@ -79,7 +79,7 @@ export class OverlayScene extends Phaser.Scene {
       return c;
     }
     const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0).setInteractive({ useHandCursor: true });
-    hit.on('pointerup', () => { flip(); sync(); sfx(this, 'click', { volume: 0.5 }); });
+    hit.on('pointerup', () => { if (this.dragScroll) return; flip(); sync(); sfx(this, 'click', { volume: 0.5 }); });
     c.add(hit);
     return c;
   }
@@ -100,20 +100,29 @@ export class OverlayScene extends Phaser.Scene {
     const toggles = [
       ['Sound', () => !isMuted(), () => toggleSound(), () => !isSiteMuted()],
       ['Music', () => musicOn(), () => toggleMusic(), () => true],
-      ['Show threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); this.game_.updateThreats(); }, () => true],
+      ['Show the AI\'s threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); this.game_.updateThreats(); }, () => true],
+      ['Show my winning moves', () => s.settings.myThreats, () => { s.settings.myThreats = !s.settings.myThreats; persist(); this.game_.updateThreats(); }, () => s.settings.threatArrows],
       ['Tap twice to place (touch)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
     ].map(([l, g, f, e]) => this.toggleRow(l, g, f, e, bw));
+    // opponent: the board in progress keeps the one it started with, the change applies from the next board
+    const g = this.game_;
+    const oppT = text(this, 0, 0, 'Opponent', font(24, 15), '#2d3142', { fontStyle: '700' });
+    const oppNote = text(this, 0, 0, ' ', font(18, 14), '#c0392b', { wordWrap: { width: bw } });
+    const note = () => oppNote.setText(s.mode !== g.mode ? `Applies from the next board (this one stays ${MODE_INFO[g.mode].name}).` : ' ');
+    const picker = modePicker(this, bw, () => s.mode, (m) => { s.mode = m; persist(); note(); });
+    note();
+    const opp = vstack(this, [oppT, picker, oppNote], { gap: 8 });
     const btnRows = [title, resume, restart, [lv, mn]];
-    let content = vstack(this, [...btnRows, 4, ...toggles], { gap: Math.round(14 / Math.max(0.6, layout.k)) });
+    let content = vstack(this, [...btnRows, 4, opp, ...toggles], { gap: Math.round(14 / Math.max(0.6, layout.k)) });
     if (!this.fitsTall(content.height) && !layout.portrait) {
       // short landscape screen: buttons on the left, settings on the right
       content.removeAll(false); // keep the pieces, re-stack them
       content.destroy();
       const left = vstack(this, btnRows, { gap: 16 });
-      const right = vstack(this, toggles, { gap: 6 });
+      const right = vstack(this, [opp, ...toggles], { gap: 6 });
       content = hstack(this, [left, right], 48);
     }
-    card(this, content);
+    card(this, content, { scroll: true });
     this.input.keyboard.once('keydown-ESC', () => this.close());
     this.input.keyboard.once('keydown-P', () => this.close());
   }
@@ -176,7 +185,7 @@ export class OverlayScene extends Phaser.Scene {
       const cols = hstack(this, [vstack(this, rows.slice(0, half), { gap: 18 }), vstack(this, rows.slice(half), { gap: 18 })], 40);
       content = vstack(this, [head(), cols, ok()], { gap: 20 });
     }
-    card(this, content);
+    card(this, content, { scroll: true });
     this.input.keyboard.once('keydown-ENTER', go);
     this.input.keyboard.once('keydown-SPACE', go);
   }
@@ -215,6 +224,18 @@ export class OverlayScene extends Phaser.Scene {
         this.tweens.add({ targets: st, scale: sc, duration: 260, delay: 250 + k * 220, ease: 'Back.out', onStart: () => k < r.stars && sfx(this, 'star', { volume: 0.6, rate: 1 + k * 0.12 }) });
       });
       info.push(head, row);
+      if (r.hard) {
+        // Hard reward: a bonus star (once per board) and the flame badge on this board
+        const hs = Math.round(tap(30, 20));
+        const hb = hardBadge(this, 0, 0, hs);
+        const ht = text(this, 0, 0, r.hardNew ? 'Won on Hard: +1 bonus ★' : 'Won on Hard again', font(24, 15), '#e2434b', { fontStyle: '700' });
+        const hrow = this.add.container(0, 0, [hb, ht]);
+        const wTot = hs + 10 + ht.width;
+        hb.x = -wTot / 2 + hs / 2;
+        ht.x = wTot / 2 - ht.width / 2;
+        hrow.setSize(wTot, Math.max(hs, ht.height));
+        info.push(hrow);
+      }
       const line = r.newBest ? `New biggest board: ${r.size}×${r.size}` : `Biggest board conquered: ${s.best + 1}×${s.best + 1}`;
       info.push(text(this, 0, 0, line, font(24, 15), '#4a5068', { wordWrap: { width: CW } }));
       actions.push(lastLevel
@@ -223,7 +244,7 @@ export class OverlayScene extends Phaser.Scene {
     } else {
       const tip = r.end === 'lose'
         ? r.losses >= 2 ? 'Tip: the hint button shows a strong move.' : 'Watch for its open lines and block early.'
-        : 'No ad, no penalty. Give it another go!';
+        : r.size === 3 ? 'Tip: start in a corner, then take the opposite corner.' : 'No ad, no penalty. Give it another go!';
       info.push(head, text(this, 0, 0, tip, font(24, 15), '#4a5068', { wordWrap: { width: CW } }));
       actions.push(button(this, 0, 0, 'Try again', () => this.go(r.level, false, r.end === 'draw'), { width: bw, color: r.end === 'lose' ? 'green' : 'blue' }));
       if (r.end === 'lose' && r.losses >= SKIP_AFTER_LOSSES && cg.adsAvailable && r.level < MAX_LEVEL) {
@@ -243,7 +264,7 @@ export class OverlayScene extends Phaser.Scene {
       content.destroy();
       content = hstack(this, [vstack(this, info, { gap: 14 }), vstack(this, actionRows, { gap: 14 })], 48);
     }
-    card(this, content);
+    card(this, content, { scroll: true });
     this.input.keyboard.on('keydown-ENTER', () => {
       if (won) this.go(lastLevel ? r.level : r.level + 1, !lastLevel);
       else this.go(r.level, false, r.end === 'draw');

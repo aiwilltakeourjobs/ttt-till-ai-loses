@@ -1,3 +1,4 @@
+PASS  outposts: every X outpost has its O exactly two cells away (levels 20-99)  367 pairs
 PASS  bomb removes adjacent enemy pieces only
 PASS  undo restores bomb, pieces and order
 PASS  slide: piece drops to the bottom of a chute
@@ -5,6 +6,8 @@ PASS  slide: stacks on the piece below
 PASS  slide: arrow blocked by a rock stays put
 PASS  fading ink: oldest piece fades past the cap
 PASS  fading ink: a win counts before your oldest piece fades
+PASS  fading ink: a winning move keeps its whole line
+PASS  fading ink: undo of a winning move restores the board
 PASS  star stone counts for player 1
 PASS  star stone counts for player 2 too
 PASS  surge tile grants an extra placement once
@@ -20,34 +23,46 @@ PASS  blocks immediate losses [medium]  60/60
 PASS  blocks immediate losses [hard]  60/60
 PASS  blocks immediate losses [expert]  60/60
 PASS  blocks immediate losses [perfect]  60/60
+PASS  Medium / Hard: block chance is 1 on every level and loss streak  0 misses
+PASS  never skips a 1-move block [medium, skills 0-0.92]  288/288
+PASS  never skips a 1-move block [hard, skills 0-0.92]  288/288
+PASS  Easy blocks most threats but misses some  170/200 blocked
+PASS  skill: Easy <= Medium <= Hard on every level; Hard never drops below Medium  0 / 0
+PASS  the 2x2 and 3x3 warm-ups play Hard as Medium
+PASS  first twist board (rocks or bombs) by board 4; boards 3-10 all have a twist  first 3
+PASS  a boss (AI first) on every 10th board
+PASS  boards 3-9: a few rocks / bombs, never on the centre cells
+PASS  save v1 -> v2: Medium, no Hard wins, own threats off, old settings kept
+PASS  fresh save: Medium, AI threats on, own threats off
+PASS  save: unknown mode -> Medium, broken Hard marks dropped, a run keeps its mode
 PASS  perfect never loses on 3x3, AI second (every opponent line, 3 seeds)  {"games":1707,"aiWins":1114,"draws":593,"aiLosses":0}
 PASS  perfect never loses on 3x3, AI first (every opponent line, 3 seeds)  {"games":276,"aiWins":254,"draws":22,"aiLosses":0}
-PASS  perfect always wins 4x4 / 3-in-a-row going first (every opponent line)  {"games":195,"aiWins":195,"draws":0,"aiLosses":0} in 1017 ms
+PASS  perfect always wins 4x4 / 3-in-a-row going first (every opponent line)  {"games":195,"aiWins":195,"draws":0,"aiLosses":0} in 1037 ms
 PASS  perfect vs perfect on 3x3 is a draw
 PASS  2x2 / 2-in-a-row: the first player wins on move 2, always
 
 Timing (ms per move, 25 positions each, Node v26.15.0)
 position                                    skill    median   p95     max
 100x100, 30 stones                          medium      0.2     0.3     0.3
-100x100, 30 stones                          expert      0.2     0.6     0.9
-100x100, 30 stones                          perfect     0.4     1.3     2.8
+100x100, 30 stones                          expert      0.2     0.5     0.8
+100x100, 30 stones                          perfect     0.4     1.3     2.6
 100x100, 120 stones                         medium      0.7     0.7     0.8
 100x100, 120 stones                         expert      0.7     0.7     0.8
-100x100, 120 stones                         perfect     0.7     0.7     0.8
-100x100, 400 stones                         medium      1.7     1.8     1.8
-100x100, 400 stones                         expert      1.6     1.8     1.9
+100x100, 120 stones                         perfect     0.7     0.8     0.8
+100x100, 400 stones                         medium      1.7     1.9     1.9
+100x100, 400 stones                         expert      1.6     1.7     1.8
 100x100, 400 stones                         perfect     1.7     1.9     2.0
-level 99 board (all twists) + 120 stones    medium      1.0     2.0     2.3
-level 99 board (all twists) + 120 stones    expert      0.8     0.9     1.2
-level 99 board (all twists) + 120 stones    perfect     0.9     1.0     1.1
-level 69 board (fading ink) + 60 stones     medium      0.7     1.0     2.4
-level 69 board (fading ink) + 60 stones     expert      0.8     2.8     3.3
-level 69 board (fading ink) + 60 stones     perfect     0.6     1.0     1.1
+level 99 board (all twists) + 120 stones    medium      0.9     1.5     2.5
+level 99 board (all twists) + 120 stones    expert      0.9     0.9     1.0
+level 99 board (all twists) + 120 stones    perfect     0.9     1.0     1.0
+level 69 board (fading ink) + 60 stones     medium      0.7     1.2     2.4
+level 69 board (fading ink) + 60 stones     expert      0.6     0.8     0.9
+level 69 board (fading ink) + 60 stones     perfect     0.6     1.5     4.5
 
-4x4 K3, 1 random stones (solver)            perfect    21.1    21.3    22.3
-5x5 K4, 9 random stones (solver)            perfect    21.2    21.7    22.8
-5x5 K4, 10 random stones (solver)           perfect    21.1    21.6    22.4
-7x7 K4, 33 random stones (solver)           perfect    15.9    21.2    21.2
+4x4 K3, 1 random stones (solver)            perfect    21.1    21.9    22.2
+5x5 K4, 9 random stones (solver)            perfect    21.1    21.5    21.5
+5x5 K4, 10 random stones (solver)           perfect    21.1    21.2    21.3
+7x7 K4, 33 random stones (solver)           perfect    21.0    21.3    22.8
 PASS  every move under 50 ms (100x100 boards and solver boards)  worst 22.8 ms
 
-27 passed, 0 failed
+42 passed, 0 failed

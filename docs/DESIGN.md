@@ -27,7 +27,7 @@ There are 99 levels in all: level *L* is an (*L*+1)×(*L*+1) board. The full gen
 |---|---|---|
 | 2×2 | 2 | Every pair of cells on a 2×2 board is a line. The player goes first, so they win on their 2nd tap whatever happens. Instant tutorial win (tested). |
 | 3×3 | 3 | Classic. Perfect play is a draw, so the AI's quiet moves are a beginner's here, but on Medium and Hard it still blocks every one-move win. You beat it with a fork (the draw card's tip: start in a corner, then take the opposite corner). |
-| 4×4 | **3** (changed from the brief's 4) | 4-in-a-row on 4×4 is almost always a draw against anyone who blocks. 3-in-a-row on 4×4 is a forced win for whoever goes first (the tests confirm this exhaustively), so the player gets an early "I'm good at this" moment. |
+| 4×4 | **3** (changed from the brief's 4) | 4-in-a-row on 4×4 is almost always a draw against anyone who blocks. On an open 4×4, 3-in-a-row is a fork on the first player's 3rd stone whatever the defence, which testers found asked nothing (round 2). So board 3 always has 2–3 rocks from a checked list (`BOARD3` in `ai/levels.js`): with them, the quickest forced win takes 4–5 stones. It is still winnable, but it takes a plan. `npm test` checks every layout and all its mirror and rotated copies with an exact solver (`tools/ai/forced-win.mjs`), and also checks that boards 4–5 have no forced win in 4 stones. |
 | 5×5 – 7×7 | 4 | Enough room to set up a double threat. |
 | 8×8 and up | **5 (cap)** | Five in a row keeps games local and short however big the board gets. Going to 6 would make games longer and more draw-prone. |
 
@@ -54,10 +54,10 @@ There are 99 levels in all: level *L* is an (*L*+1)×(*L*+1) board. The full gen
 
 | Levels | Boards | Band | Twist |
 |---|---|---|---|
-| 1–9 | 2×2 – 10×10 | **Classic** | boards 1–2 plain; then a taste of **Rocks (from board 3)** and **Bombs (from board 4)**, a few of each. Win length climbs 2 → 3 → 4 → 5 |
+| 1–9 | 2×2 – 10×10 | **Basics** (tiles show their rock / bomb icons on the Levels map) | boards 1–2 plain; then a taste of **Rocks (from board 3)** and **Bombs (from board 4)**, a few of each. Win length climbs 2 → 3 → 4 → 5 |
 | 10–19 | 11×11 – 20×20 | **Slides** | arrow strips move pieces |
 | 20–29 | 21×21 – 30×30 | **Boulders** | dense rock fields (rocks, from 5% to ~8% of the board) |
-| 30–39 | 31×31 – 40×40 | **Bombs** | bomb tiles clear enemy pieces |
+| 30–39 | 31×31 – 40×40 | **Minefield** (renamed: bombs first appear on board 4) | bomb tiles clear enemy pieces |
 | 40–49 | 41×41 – 50×50 | **Wildcard** | a third player, Δ (4 in a row on these boards) |
 | 50–59 | 51×51 – 60×60 | **Surge** | tiles that give an extra placement |
 | 60–69 | 61×61 – 70×70 | **Fading Ink** | your oldest piece disappears |
@@ -82,6 +82,9 @@ All of this is implemented and unit-tested in `ai/board.js` (`applyMove`). Count
 | **Grand Board (90–99)** | Three twists, which can include the Wildcard (never together with Star Stones, because a ★ plus 4-in-a-row makes 3-stone lines). **Level 99, 100×100:** rocks + slides + bombs + surge + Wildcard | AI skill 0.61–0.86, lower on Wildcard and Fading Ink boards | The finale. The level-99 board holds about 680 rocks, 340 arrow tiles, 220 bombs, 85 surge tiles and 7 outposts |
 
 From level 20 on, a light scatter of background rocks (2%) breaks up the empty grid. From 21×21 up, each board also starts with a few **outposts**: one X and one O, two cells apart, well away from the centre (`size/12` of them, so 7–8 on the biggest boards). These give big boards more than one place to fight, and they are why the minimap and threat arrows exist (§5).
+
+### 2.6 Retries (tester round 2)
+Every attempt at a board plays a mirror or rotated copy of it (seed = attempt + 1, `levelConfig`). It has the same rocks, bombs, outposts and arrows, so it is exactly as fair, but it isn't the same picture. Boards 10–14 (all slide arrows point down) only mirror left to right. Board 3 also steps through its list of checked layouts. A board in progress keeps its copy when resumed (`run.seed`).
 
 ## 3. AI difficulty
 
@@ -218,7 +221,7 @@ What keeps big boards from dragging:
 - **Daily Board 🎲** (unlocked after level 10, for D1 retention): one seeded board a day, size 15–40, with a random twist, shared by everyone. It keeps a streak counter. It is the main reason to come back tomorrow, together with the next twist teaser ("Level 20: something slides in…").
 - **After 100×100: Endless.** A 100×100 board with a random twist mix and rising AI skill, counting endless wins. This is post-launch, but the save schema already has room for it.
 
-## 7. Save schema (SDK Data module, version 2)
+## 7. Save schema (SDK Data module, version 3)
 
 One key, `ttt-till-ai-loses.save`, holding a JSON string. It is written at the end of every board, on settings changes, and as an in-progress snapshot after each of your moves. The SDK debounces writes. Read it once at boot. If it is missing, start fresh. If `v` is older than current, run `migrations[v]` in order.
 
@@ -232,14 +235,14 @@ One key, `ttt-till-ai-loses.save`, holding a JSON string. It is written at the e
   "mode": "medium",           // opponent: easy | medium | hard (applies from the next board)
   "lossStreak": 2,            // losses in a row on `next` (dynamic difficulty)
   "run": {                    // board in progress, so a reload resumes it (null when none)
-    "level": 38, "gen": 3, "seed": 1, "mode": "medium", "moves": [[1, 612], [2, 613]], "undos": 0, "hints": 0
+    "level": 38, "gen": 4, "seed": 2, "mode": "medium", "moves": [[1, 612], [2, 613]], "undos": 0, "hints": 0
   },
   "cosmetics": { "theme": "slate", "skin": "classic", "trail": "sparks" }, // unlocks derived from best/stars
   "daily": { "last": "2026-12-12", "streak": 3, "best": 5, "won": true },
   "endless": { "wins": 0 },
   "seenIntros": ["rocks", "slides"], // twist intro cards already shown
-  "settings": { "music": 0.6, "sfx": 1, "haptics": true, "threatArrows": true, "myThreats": false, "aimConfirm": "auto" },
-  // threatArrows: highlight the AI's winning cells; myThreats: your own too (off by default)
+  "settings": { "music": 0.6, "sfx": 1, "haptics": true, "threatArrows": true, "myThreats": "auto", "aimConfirm": "auto" },
+  // threatArrows: highlight the AI's winning cells; myThreats: your own too ('auto' = boards 1-2 and Easy; true / false once set)
   "stats": { "games": 120, "wins": 80, "draws": 4, "placed": 2400, "bombs": 12, "playMs": 5400000 }
 }
 ```
@@ -268,6 +271,13 @@ Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and
 - The HUD says "Get ready…" until taps count (board appearing, grow animation, intro card); a tap in that moment is remembered and played as soon as input opens.
 - A tap during the AI's turn shakes the turn line and shows "Wait for the AI's move".
 - The AI's turn: 160–390 ms pause (by skill) plus a 120 ms drop; the move itself takes < 50 ms even on 100×100. "Tap twice to place" (Auto) applies only to big pannable boards with small cells.
+
+### 8.4 Tester round 2 fixes
+- Round-end banner and title labels never sit on the board. On fixed boards the banner goes in the free space above or below the board, and when there is none the board steps back to make room (`Game.bannerSlot`, `fitBoardBetween`). On pannable boards it goes on the side away from the winning line. The title screen fits the board between the logo and "Tap a square".
+- A resize while a card is closing no longer brings the old result card back over the next board. Overlay and Game mark themselves `leaving` / `restarting`, and the rebuild skips them.
+- Style: Themes and Skins tabs, one at a time. Tiles shrink to fit (never below a finger-sized target), and Done is always on screen. On short landscape screens the title, tabs and Done sit in a column beside the grid.
+- Phone sideways (short landscape) with a board of 9×9 or more, or wherever the side panels don't fit: the You/AI panels collapse into a score in the top bar. If the bar is too tight for that score, it goes rather than squeezing the goal line. Pause puts the buttons and opponent on the left and the switches on the right.
+- One settings list (`settingsRows` in `ui.js`) for the menu's Settings and Pause: Sound, Music (off and greyed when the site has muted the game), Vibration, the two threat switches and Tap twice. "Show my winning moves" defaults to auto: on for boards 1–2 and on Easy, off otherwise. Switching it yourself makes it a fixed on or off (save v3).
 
 ### 8.3 Look and settings (tester round 1, polish)
 - Sound button: a drawn speaker, with a red cross when muted (by you or by the site). It is never greyed out; when the site has muted the game, a tap says so.

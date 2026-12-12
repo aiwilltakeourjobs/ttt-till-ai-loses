@@ -3,8 +3,8 @@ import cg from '@cg';
 import { MAX_LEVEL, sizeFor } from '../ai/index.js';
 import { getSave, persist, totalStars, hardWins } from '../save.js';
 import { THEMES, SKINS, themeUnlocked, themeGoal, skinUnlocked, currentTheme, currentSkin, buildBoardTextures, buildSwatch, bakePieceTex, hex } from '../theme.js';
-import { isMuted, isSiteMuted, toggleSound, toggleMusic, musicOn, syncMusic } from '../sound.js';
-import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge, soundButton, switchRow, CARD } from '../ui.js';
+import { toggleMusic, musicOn, syncMusic } from '../sound.js';
+import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge, soundButton, settingsRows } from '../ui.js';
 import { layout, updateLayout, tap, font } from '../layout.js';
 
 // Menu: for returning players. One big button back into play.
@@ -15,6 +15,7 @@ export class MenuScene extends Phaser.Scene {
 
   init(data) {
     this.reopenStyle = !!data?.style;
+    this.styleTab = data?.tab || 'themes';
     // Phaser keeps a scene's last start data for the next start without data: clear it, so a
     // Style panel reopened after a rotation does not keep reopening on every later visit
     this.sys.settings.data = {};
@@ -26,7 +27,7 @@ export class MenuScene extends Phaser.Scene {
     // scene keyboard listeners outlive a stopped scene in Phaser, so drop them on shutdown
     this.events.once('shutdown', () => this.input.keyboard?.removeAllListeners());
     // resize / rotation: rebuild for the new shape (and keep the Style panel open if it was)
-    const onRelayout = () => this.scene.restart({ style: this.styleOpen });
+    const onRelayout = () => this.scene.restart({ style: this.styleOpen, tab: this.styleTab });
     this.game.events.on('relayout', onRelayout);
     this.events.once('shutdown', () => this.game.events.off('relayout', onRelayout));
     updateLayout(this);
@@ -149,14 +150,13 @@ export class MenuScene extends Phaser.Scene {
     const twoCols = !layout.portrait && 6 * tap(46) + 260 + 2 * 36 + 32 > this.scale.height;
     if (twoCols) w = Math.min(w, Math.floor((W - 2 * (16 + 36) - 40) / 2));
     const title = text(this, 0, 0, 'Settings', font(46, 22), '#2d3142', { fontStyle: '700' });
-    const rows = [
-      [isSiteMuted() ? 'Sound (muted by the site)' : 'Sound', () => !isMuted(), () => { toggleSound(); this.sndBtn.sync(); }, () => !isSiteMuted()],
-      ['Music', () => musicOn(), () => { toggleMusic(); this.musBtn.setIcon(musicOn() ? 'i_musicOn' : 'i_musicOff'); }, () => true],
-      ['Vibration', () => s.settings.haptics, () => { s.settings.haptics = !s.settings.haptics; persist(); }, () => true],
-      ['Show the AI\'s threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); }, () => true],
-      ['Show my winning moves', () => s.settings.myThreats, () => { s.settings.myThreats = !s.settings.myThreats; persist(); }, () => true],
-      ['Tap twice to place (big boards)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
-    ].map(([l, g, f, e]) => switchRow(this, l, g, f, e, w));
+    const rows = settingsRows(this, w, {
+      level: s.next, mode: s.mode,
+      onChange: (k) => {
+        if (k === 'sound') this.sndBtn.sync();
+        if (k === 'music') this.musBtn.setIcon(musicOn() ? 'i_musicOn' : 'i_musicOff');
+      },
+    });
     const done = button(this, 0, 0, 'Done', () => { this.panelOpen = false; this.scene.restart(); }, { width: 220, height: 62, size: 26 });
     let content = vstack(this, [title, ...rows, done], { gap: 8 });
     if (twoCols) {
@@ -203,37 +203,39 @@ export class MenuScene extends Phaser.Scene {
     return c;
   }
 
-  /** Items in rows of `cols`. */
-  grid(items, cols) {
-    const rows = [];
-    for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));
-    return vstack(this, rows, { gap: 10, hgap: 14 });
-  }
-
-  openStyle() {
+  /**
+   * Style: board themes and piece skins, one tab at a time, always fitting the screen with Done in
+   * view (no scrolling). Tiles shrink to fit, never below a finger-sized tap target; on short
+   * landscape screens the title, tabs and Done move to a column beside the grid.
+   */
+  openStyle(tab = this.styleTab || 'themes') {
     if (this.styleOpen) return;
     this.styleOpen = true;
+    this.styleTab = tab;
+    this.styleDrag = false;
     const { width: W, height: H } = this.scale;
-    const layer = this.add.container(0, 0);
-    layer.add(blocker(this, 0.6));
     const s = getSave();
-    // tiles stay >= ~76 CSS px wide (label included) so they are easy to tap
-    const tw = Math.max(124, Math.round(76 / layout.k)), th = Math.max(Math.round(tw * 0.56), Math.round(48 / layout.k));
+    const layer = this.add.container(0, 0).setDepth(20);
+    layer.add(blocker(this, 0.6));
+    const close = () => { layer.destroy(); buildBoardTextures(this); this.scene.restart({ style: false }); };
+    const swap = (t) => { if (t === tab) return; layer.destroy(); this.styleOpen = false; this.openStyle(t); };
+
+    const marks = [];
     const refresh = () => {
       for (const m of marks) m.tile.setRing(m.kind === 'theme' ? currentTheme() === THEMES[m.k] : currentSkin() === m.k);
     };
-    const marks = [];
-    const themes = Object.keys(THEMES).map((k) => {
-      buildSwatch(this, `sw_${k}`, THEMES[k]);
-      const open = themeUnlocked(k);
-      const tile = this.styleTile(tw, th, (c, o) => {
-        c.add(this.add.image(0, -14, `sw_${k}`).setDisplaySize(tw - 8, th - 8).setAlpha(o ? 1 : 0.35));
-      }, open ? THEMES[k].name : themeGoal(k), open, () => { s.cosmetics.theme = k; persist(); refresh(); });
-      marks.push({ k, tile, kind: 'theme' });
-      return tile;
-    });
+    const keys = tab === 'themes' ? Object.keys(THEMES) : Object.keys(SKINS);
     const thm = currentTheme();
-    const skins = Object.keys(SKINS).map((k) => {
+    const makeTiles = (tw, th) => keys.map((k) => {
+      if (tab === 'themes') {
+        buildSwatch(this, `sw_${k}`, THEMES[k]);
+        const open = themeUnlocked(k);
+        const tile = this.styleTile(tw, th, (c, o) => {
+          c.add(this.add.image(0, -14, `sw_${k}`).setDisplaySize(tw - 8, th - 8).setAlpha(o ? 1 : 0.35));
+        }, open ? THEMES[k].name : themeGoal(k), open, () => { s.cosmetics.theme = k; persist(); refresh(); });
+        marks.push({ k, tile, kind: 'theme' });
+        return tile;
+      }
       const open = skinUnlocked(k);
       bakePieceTex(this, `sk_${k}_x`, 'x', thm.x, k);
       bakePieceTex(this, `sk_${k}_o`, 'o', thm.o, k);
@@ -245,56 +247,87 @@ export class MenuScene extends Phaser.Scene {
       marks.push({ k, tile, kind: 'skin' });
       return tile;
     });
-    refresh();
 
-    const CW = Math.min(W - 2 * (16 + 32), Math.max(560, Math.round(330 / layout.k)));
-    // the same column count for both sections, one that divides both lists (12 themes, 8 skins),
-    // so the two grids line up and neither ends on an orphan row
-    const nT = Object.keys(THEMES).length, nS = Object.keys(SKINS).length;
-    const colsFor = (w) => {
-      const fit = Math.max(2, Math.floor((w + 14) / (tw + 26)));
-      for (let c = fit; c >= 2; c--) if (nT % c === 0 && nS % c === 0) return c;
-      return Math.min(fit, 2);
+    const pad = 28, margin = 16;
+    const title = text(this, 0, 0, 'Style', font(44, 22), '#2d3142', { fontStyle: '700' });
+    const tabW = Math.max(200, tap(150, 120));
+    const tabBtn = (t, label) => button(this, 0, 0, label, () => swap(t), { width: tabW, height: tap(58), size: font(24, 15), color: t === tab ? 'blue' : 'grey' });
+    const tA = tabBtn('themes', 'Themes'), tB = tabBtn('skins', 'Skins');
+    const capText = tab === 'themes'
+      ? 'Beat a boss board to unlock the next theme. Ember: win 10 boards on Hard.'
+      : `Unlock skins with stars. You have ★ ${totalStars()}.`;
+    const done = button(this, 0, 0, 'Done', close, { width: Math.max(220, tap(160, 120)), height: tap(62), size: font(26, 15) });
+
+    // tile size: start comfortable, shrink until the grid fits (tap target >= 46 CSS px high)
+    const gap = 12, labelH = font(17, 14.5) + 18;
+    const baseW = Math.max(124, Math.round(76 / layout.k));
+    const minH = tap(46, 46);
+    // a label may run 20 px past its tile: tiles never get narrower than the longest label needs
+    const labels = keys.map((k) => (tab === 'themes' ? (themeUnlocked(k) ? THEMES[k].name : themeGoal(k)) : (skinUnlocked(k) ? SKINS[k].name : `★ ${SKINS[k].stars}`)));
+    const probe = text(this, 0, 0, '', font(17, 14.5), '#2d3142');
+    const minW = Math.max(...labels.map((l) => probe.setText(l).width)) - 16;
+    probe.destroy();
+    const fitGrid = (gw, gh) => {
+      for (let sc = 1; sc >= 0.5; sc -= 0.05) {
+        const tw = Math.max(minW, Math.round(baseW * sc)), th = Math.max(minH, Math.round(tw * 0.56));
+        const fit = Math.max(1, Math.floor((gw + gap) / (tw + gap + 12)));
+        // prefer a column count that divides the list (no orphan row), unless that wastes a lot
+        let cols = fit;
+        for (let c = fit; c >= Math.max(2, fit - 1); c--) if (keys.length % c === 0) { cols = c; break; }
+        const rows = Math.ceil(keys.length / cols);
+        const h = rows * (th + labelH) + (rows - 1) * gap;
+        if (h <= gh) return { tw, th, cols, h };
+      }
+      return null;
     };
-    const capT = (str, w) => text(this, 0, 0, str, font(20, 14), '#4a5068', { wordWrap: { width: w } });
-    const title = text(this, 0, 0, 'Style', font(46, 22), '#2d3142', { fontStyle: '700' });
-    const done = button(this, 0, 0, 'Done', () => { layer.destroy(); buildBoardTextures(this); this.scene.restart({ style: false }); }, { width: 220, height: 62, size: 26 });
-    const capA = 'Board themes: beat a boss board to unlock the next one (Ember: 10 wins on Hard)';
-    const capB = `Piece skins: unlocked with stars (you have ★ ${totalStars()})`;
-    const cap1 = capT(capA, CW), cap2 = capT(capB, CW), g1 = this.grid(themes, colsFor(CW)), g2 = this.grid(skins, colsFor(CW));
-    let content = vstack(this, [title, cap1, g1, cap2, g2, done], { gap: 14 });
-    if (content.height + 2 * 32 + 32 > H && W > H) {
-      // short landscape screen: themes and skins side by side
-      content.removeAll(false);
-      content.destroy();
-      for (const o of [cap1, cap2]) o.destroy();
-      for (const gr of [g1, g2]) { gr.removeAll(false); gr.destroy(); }
-      const half = Math.min(CW, Math.round((W - 2 * (16 + 32) - 40) / 2));
-      const left = vstack(this, [capT(capA, half), this.grid(themes, colsFor(half))], { gap: 12 });
-      const right = vstack(this, [capT(capB, half), this.grid(skins, colsFor(half))], { gap: 12 });
-      content = vstack(this, [title, hstack(this, [left, right], 40, { top: true }), done], { gap: 16 });
+    const maxW = Math.min(W - 2 * margin, Math.max(620, Math.round(420 / layout.k)));
+    const iconBottom = Math.round(14 * layout.ui) + tap(54) + 8;
+
+    // stacked: title, tabs, caption, grid, Done
+    const innerW = maxW - 2 * pad;
+    const cap = text(this, 0, 0, capText, font(19, 14), '#4a5068', { wordWrap: { width: innerW } });
+    const tabs = hstack(this, [tA, tB], 12);
+    const fixedH = title.height + tabs.height + cap.height + done.height + 4 * 14 + 2 * pad;
+    let g = fitGrid(innerW, H - 2 * margin - fixedH);
+    let content;
+    if (g) {
+      const grid = this.styleGrid(makeTiles(g.tw, g.th), g.cols, gap);
+      content = vstack(this, [title, tabs, cap, grid, done], { gap: 14 });
+    } else {
+      // short landscape: title, tabs, caption and Done in a column beside the grid
+      tabs.removeAll(false);
+      tabs.destroy();
+      cap.destroy();
+      const sideW = Math.max(tabW, Math.round(innerW * 0.3));
+      const cap2 = text(this, 0, 0, capText, font(19, 14), '#4a5068', { wordWrap: { width: sideW } });
+      const side = vstack(this, [title, tA, tB, cap2, done], { gap: 12 });
+      // the side layout may use the whole screen width
+      const gw = W - 2 * margin - 2 * pad - sideW - 32;
+      g = fitGrid(gw, H - 2 * margin - 2 * pad) || fitGrid(gw, Infinity);
+      const grid = this.styleGrid(makeTiles(g.tw, g.th), g.cols, gap);
+      content = hstack(this, [side, grid], 32);
     }
-    // too tall for the screen: keep everything full size and let the panel scroll instead
-    const c = card(this, content, { pad: 32, fit: false });
+    refresh();
+    const c = card(this, content, { pad, fit: false });
     layer.add(c);
-    const room = H - 32;
-    if (c.height > room) {
-      c.y = 16 + c.height / 2;
-      const cam = this.cameras.main;
-      const maxScroll = c.height + 32 - H;
-      layer.list[0].setScrollFactor(0); // the dim backdrop stays put
-      layer.list[0].fillAlpha = 0.85;
-      cam.setBounds(0, 0, W, H + maxScroll);
-      this.styleDrag = false;
-      let start = null;
-      this.input.on('pointerdown', (p) => { start = { y: p.y, sy: cam.scrollY }; this.styleDrag = false; });
-      this.input.on('pointermove', (p) => {
-        if (!start || !p.isDown) return;
-        if (Math.abs(p.y - start.y) > 10) this.styleDrag = true;
-        if (this.styleDrag) cam.scrollY = Phaser.Math.Clamp(start.sy - (p.y - start.y), 0, maxScroll);
-      });
-      this.input.on('pointerup', () => { start = null; });
-      this.input.on('wheel', (_p, _o, _dx, dy) => { cam.scrollY = Phaser.Math.Clamp(cam.scrollY + dy, 0, maxScroll); });
-    }
+    // below the menu's icon buttons when there is room, so they stay in view; else centred
+    const room = H - iconBottom - margin;
+    c.y = c.height <= room ? iconBottom + room / 2 : H / 2;
+    this.input.keyboard.once('keydown-ESC', close);
+  }
+
+  /** Items in rows of `cols`, every row left-aligned on the same columns. */
+  styleGrid(items, cols, gap) {
+    const c = this.add.container(0, 0);
+    const iw = items[0].width, ih = items[0].height;
+    const rows = Math.ceil(items.length / cols);
+    const w = cols * iw + (cols - 1) * gap, h = rows * ih + (rows - 1) * gap;
+    items.forEach((it, k) => {
+      const r = Math.floor(k / cols), col = k % cols;
+      it.setPosition(-w / 2 + col * (iw + gap) + iw / 2, -h / 2 + r * (ih + gap) + ih / 2);
+      c.add(it);
+    });
+    c.setSize(w, h);
+    return c;
   }
 }

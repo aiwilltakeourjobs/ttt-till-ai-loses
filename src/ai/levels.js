@@ -1,5 +1,6 @@
 // Deterministic level generator: level 1 = 2x2 ... level 99 = 100x100.
-// Same level number + seed => same board, so a retry shows the same layout.
+// Same level number + seed => same board. Game passes seed = attempt + 1, and seeds above 1 are
+// mirror / rotated copies of the seed-1 board, so a retry looks different but is exactly as fair.
 // DESIGN.md's level tables are printed from this file (node ai/print-levels.mjs).
 
 import {
@@ -15,10 +16,10 @@ export const MAX_LEVEL = 99;
 // Band 0 is not plain tic-tac-toe after the first two boards: rocks from board 3, bombs from
 // board 4 (see EARLY), so every band from 10 on brings a twist the player has not met yet.
 export const BANDS = [
-  { from: 1, name: 'Classic', twist: null },
+  { from: 1, name: 'Basics', twist: null }, // boards 3-9 still bring a few rocks / bombs (EARLY)
   { from: 10, name: 'Slides', twist: 'slides' },
   { from: 20, name: 'Boulders', twist: 'rocks' },
-  { from: 30, name: 'Bombs', twist: 'bombs' },
+  { from: 30, name: 'Minefield', twist: 'bombs' }, // bombs were met on board 4: this is the dense version
   { from: 40, name: 'Wildcard', twist: 'wildcard' },
   { from: 50, name: 'Surge', twist: 'surge' },
   { from: 60, name: 'Fading Ink', twist: 'fading' },
@@ -31,6 +32,14 @@ const EARLY = {
   3: { rocks: 2 }, 4: { bombs: 2 }, 5: { rocks: 3 }, 6: { bombs: 3 },
   7: { rocks: 3, bombs: 2 }, 8: { rocks: 4, bombs: 2 }, 9: { rocks: 4, bombs: 3 },
 };
+// Board 3 (4x4, 3 in a row). On an open 4x4 the first player forks and wins on their 3rd move
+// whatever the defence, so the board asked nothing. With rocks on these cells the quickest forced win
+// takes 4 or 5 moves: still winnable, but it takes a plan. tools/ai/test.mjs checks every layout and
+// all its mirror / rotated copies with an exact solver. Cells are y * 4 + x.
+export const BOARD3 = [
+  [5, 6], [1, 6, 9], [0, 6, 13], [1, 5, 6], [1, 4, 10], [0, 5, 6], [1, 6, 10],
+  [1, 9, 10], [0, 2, 9], [1, 6, 11], [0, 1, 6], [1, 6, 8], [0, 6, 11],
+];
 const REMIX_POOL = ['rocks', 'slides', 'bombs', 'surge', 'fading', 'stars'];
 const FINAL_TWISTS = ['rocks', 'slides', 'bombs', 'surge', 'wildcard'];
 
@@ -124,6 +133,7 @@ export function levelConfig(level, seed = 1) {
   if (level < 1 || level > MAX_LEVEL) throw new RangeError('level 1..99');
   const size = sizeFor(level);
   const twists = twistsFor(level);
+  const variant = Math.max(0, Math.floor(seed) - 1 || 0);
   // Three players blocking each other almost never get 5 in a row (tested: ~85% move-cap draws),
   // so Wildcard boards play 4 in a row.
   const K = twists.includes('wildcard') ? Math.min(4, winLengthFor(size)) : winLengthFor(size);
@@ -133,7 +143,7 @@ export function levelConfig(level, seed = 1) {
   const players = twists.includes('wildcard') ? [first, second, WILDCARD] : [first, second];
   const decay = twists.includes('fading') ? 9 - Math.floor(j / 5) : 0; // 9 on x0-x4, 8 on x5-x9
   const rules = { winLength: K, players, decay };
-  const board = buildBoard(level, size, twists, seed);
+  const board = variantBoard(level, size, twists, variant);
   return {
     level, size, winLength: K, twists, first, players, rules, board,
     boss: isBoss(level), intro: isIntro(level),
@@ -146,6 +156,54 @@ export function levelConfig(level, seed = 1) {
 }
 
 // ----------------------------------------------------------- board building
+
+/** Symmetries kept by a level: the gravity boards (10-14, arrows all point down) only mirror left-right. */
+export const symmetriesFor = (level) => (level >= 10 && level < 15 ? [0, 1] : [0, 1, 2, 3, 4, 5, 6, 7]);
+
+/** The board for attempt `variant` (0 = the first attempt): a mirror / rotation of the seed-1 board. */
+function variantBoard(level, size, twists, variant) {
+  if (level === 3) {
+    // board 3 also steps through its list of checked layouts
+    const b = createBoard(size);
+    for (const i of BOARD3[variant % BOARD3.length]) place(b, i, ROCK);
+    return transformBoard(b, variant % 8);
+  }
+  const syms = symmetriesFor(level);
+  return transformBoard(buildBoard(level, size, twists, 1), syms[variant % syms.length]);
+}
+
+/**
+ * Mirror / rotate a square board. sym bits: 4 = swap x and y, 1 = mirror x, 2 = mirror y
+ * (applied in that order). Slide arrows turn with the board.
+ */
+export function transformBoard(b, sym) {
+  if (!sym) return b;
+  const n = b.w, out = createBoard(n);
+  const map = (i) => {
+    let x = i % n, y = (i / n) | 0;
+    if (sym & 4) [x, y] = [y, x];
+    if (sym & 1) x = n - 1 - x;
+    if (sym & 2) y = n - 1 - y;
+    return y * n + x;
+  };
+  const VEC = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
+  const tile = (t) => {
+    const v = VEC[t];
+    if (!v) return t;
+    let [dx, dy] = v;
+    if (sym & 4) [dx, dy] = [dy, dx];
+    if (sym & 1) dx = -dx;
+    if (sym & 2) dy = -dy;
+    return dx > 0 ? T_RIGHT : dx < 0 ? T_LEFT : dy > 0 ? T_DOWN : T_UP;
+  };
+  for (let i = 0; i < b.cells.length; i++) {
+    const j = map(i);
+    out.cells[j] = b.cells[i];
+    out.tiles[j] = tile(b.tiles[i]);
+  }
+  out.order = b.order.map((a) => a.map(map));
+  return out;
+}
 
 function buildBoard(level, size, twists, seed) {
   const b = createBoard(size);

@@ -31,6 +31,12 @@ export function starsFor(level) {
 }
 export const isSkipped = (level) => getSave().stars[level - 1] === '-';
 /** Won this board with the opponent on Hard (worth one bonus star). */
+/** "Show my winning moves" for a board: the 'auto' default is on for boards 1-2 and on Easy. */
+export function myThreatsOn(level, mode) {
+  const v = getSave().settings.myThreats;
+  return v === 'auto' ? level <= 2 || mode === 'easy' : !!v;
+}
+
 export const wonOnHard = (level) => getSave().hard[level - 1] === '1';
 export const hardWins = () => getSave().hard.split('').filter((c) => c === '1').length;
 

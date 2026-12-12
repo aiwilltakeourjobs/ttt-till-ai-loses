@@ -1,6 +1,7 @@
 // UI helpers: text, Kenney 9-slice buttons, round icon buttons, panels.
 import { FONT } from './config.js';
-import { sfx, isMuted, isSiteMuted, toggleSound } from './sound.js';
+import { sfx, isMuted, isSiteMuted, toggleSound, toggleMusic, musicOn } from './sound.js';
+import { getSave, persist, myThreatsOn } from './save.js';
 import { tap, font } from './layout.js';
 
 export function text(scene, x, y, str, size = 28, color = '#ffffff', style = {}) {
@@ -358,4 +359,25 @@ export function soundButton(scene, x, y, size, onSiteMuted) {
   };
   b.sync();
   return b;
+}
+
+/**
+ * The settings switches, one list for the menu's Settings panel and Pause.
+ * ctx: { level, mode } for "Show my winning moves" (its auto default depends on them),
+ * onChange(key) to refresh the scene (speaker icon, threat marks, ...).
+ */
+export function settingsRows(scene, w, { level, mode, onChange = () => {} }) {
+  const st = getSave().settings;
+  const site = isSiteMuted();
+  const set = (key, fn) => () => { fn(); persist(); onChange(key); };
+  const mineLabel = st.myThreats === 'auto' ? 'Show my winning moves\n(auto: boards 1–2 and Easy)' : 'Show my winning moves';
+  return [
+    [site ? 'Sound (muted by the site)' : 'Sound', () => !isMuted(), () => { toggleSound(); onChange('sound'); }, () => !site],
+    // the site's mute silences music too: then it shows off and can't be switched
+    [site ? 'Music (muted by the site)' : 'Music', () => !site && musicOn(), () => { toggleMusic(); onChange('music'); }, () => !site],
+    ['Vibration', () => st.haptics, set('haptics', () => { st.haptics = !st.haptics; }), () => true],
+    ['Show the AI\'s threats', () => st.threatArrows, set('threats', () => { st.threatArrows = !st.threatArrows; }), () => true],
+    [mineLabel, () => myThreatsOn(level, mode), set('threats', () => { st.myThreats = !myThreatsOn(level, mode); }), () => st.threatArrows],
+    ['Tap twice to place (big boards)', () => st.aimConfirm !== 'off', set('aim', () => { st.aimConfirm = st.aimConfirm === 'off' ? 'auto' : 'off'; }), () => true],
+  ].map(([l, g, f, e]) => switchRow(scene, l, g, f, e, w));
 }

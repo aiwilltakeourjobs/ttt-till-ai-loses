@@ -3,8 +3,8 @@ import cg from '@cg';
 import { MAX_LEVEL } from '../ai/index.js';
 import { FIRST_AD_LEVEL, SKIP_AFTER_LOSSES } from '../config.js';
 import { getSave, persist, markSkipped } from '../save.js';
-import { toggleSound, toggleMusic, isMuted, musicOn, isSiteMuted, sfx } from '../sound.js';
-import { blocker, button, card, hstack, starsRow, text, vstack, modePicker, hardBadge, MODE_INFO, switchRow } from '../ui.js';
+import { sfx } from '../sound.js';
+import { blocker, button, card, hstack, starsRow, text, vstack, modePicker, hardBadge, MODE_INFO, settingsRows } from '../ui.js';
 import { layout, tap, font } from '../layout.js';
 
 const TWISTS = {
@@ -29,12 +29,19 @@ export class OverlayScene extends Phaser.Scene {
     this.kind = kind;
     this.data_ = data || {};
     this.busy = false;
+    this.leaving = false; // set once a button closes this card: a resize must not rebuild it then
     this.buttons = [];
   }
 
   create() {
     this.game_ = this.scene.get('Game');
     this.hud = this.scene.get('Hud');
+    // a result card belongs to a finished board: if the board has moved on, this card is stale
+    const g = this.game_;
+    if (this.kind === 'result' && (g.restarting || !g.over || g.level !== this.data_.level)) {
+      this.scene.stop();
+      return;
+    }
     // scene keyboard listeners outlive a stopped scene in Phaser, so drop them on shutdown
     this.events.once('shutdown', () => this.input.keyboard?.removeAllListeners());
     this.scene.pause('Hud');
@@ -45,6 +52,7 @@ export class OverlayScene extends Phaser.Scene {
   }
 
   close() {
+    this.leaving = true;
     this.scene.resume('Hud');
     this.scene.stop();
     this.game_.closeOverlay(this.kind);
@@ -62,11 +70,6 @@ export class OverlayScene extends Phaser.Scene {
     return h + 2 * 36 + 32 <= this.scale.height;
   }
 
-  /** A settings row with a real on/off switch (ui.js switchRow). */
-  toggleRow(label, get, flip, enabled, w) {
-    return switchRow(this, label, get, flip, enabled, w);
-  }
-
   // ---------------------------------------------------------------- pause
 
   buildPause() {
@@ -80,13 +83,10 @@ export class OverlayScene extends Phaser.Scene {
     const lv = button(this, 0, 0, 'Levels', () => this.goScene('Levels'), { width: half, color: 'grey', size: 26 });
     const mn = button(this, 0, 0, 'Menu', () => this.goScene('Menu'), { width: half, color: 'grey', size: 26 });
     this.buttons.push(resume, restart, lv, mn);
-    const toggles = [
-      [isSiteMuted() ? 'Sound (muted by the site)' : 'Sound', () => !isMuted(), () => toggleSound(), () => !isSiteMuted()],
-      ['Music', () => musicOn(), () => toggleMusic(), () => true],
-      ['Show the AI\'s threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); this.game_.updateThreats(); }, () => true],
-      ['Show my winning moves', () => s.settings.myThreats, () => { s.settings.myThreats = !s.settings.myThreats; persist(); this.game_.updateThreats(); }, () => s.settings.threatArrows],
-      ['Tap twice to place (big boards)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
-    ].map(([l, g, f, e]) => this.toggleRow(l, g, f, e, bw));
+    const toggles = settingsRows(this, bw, {
+      level: this.game_.level, mode: this.game_.mode,
+      onChange: (k) => { if (k === 'threats') this.game_.updateThreats(); if (k === 'sound') this.hud?.refreshSound?.(); },
+    });
     // opponent: the board in progress keeps the one it started with, the change applies from the next board
     const g = this.game_;
     const oppT = text(this, 0, 0, 'Opponent', font(24, 15), '#2d3142', { fontStyle: '700' });
@@ -101,9 +101,9 @@ export class OverlayScene extends Phaser.Scene {
       // short landscape screen: buttons on the left, settings on the right
       content.removeAll(false); // keep the pieces, re-stack them
       content.destroy();
-      const left = vstack(this, btnRows, { gap: 16 });
-      const right = vstack(this, [opp, ...toggles], { gap: 6 });
-      content = hstack(this, [left, right], 48);
+      const left = vstack(this, [...btnRows, opp], { gap: 12 });
+      const right = vstack(this, toggles, { gap: 4 });
+      content = hstack(this, [left, right], 40, { top: true });
     }
     card(this, content, { scroll: true });
     this.input.keyboard.once('keydown-ESC', () => this.close());
@@ -117,11 +117,14 @@ export class OverlayScene extends Phaser.Scene {
     s.run = null;
     if (g.level === s.next) s.attempt++;
     persist();
+    this.leaving = true;
     this.scene.stop();
     g.restartAt(g.level, { attempt: (g.attemptHere ?? 0) + 1 });
   }
 
   goScene(key) {
+    this.leaving = true;
+    this.game_.restarting = true;
     this.scene.stop('Hud');
     this.scene.stop('Game');
     this.scene.stop();
@@ -288,6 +291,7 @@ export class OverlayScene extends Phaser.Scene {
   async go(level, grew) {
     if (this.busy) return;
     this.setBusy(true);
+    this.leaving = true; // also while a midgame ad plays: this card is done either way
     const r = this.data_;
     if (r.end !== 'lose' && r.level >= FIRST_AD_LEVEL) await cg.midgameAd(this.adHooks());
     const attempt = level === r.level && r.end !== 'win' ? (this.game_.attemptHere ?? 0) + 1 : 0;
@@ -314,6 +318,7 @@ export class OverlayScene extends Phaser.Scene {
       s.attempt = 0;
     }
     persist();
+    this.leaving = true;
     this.scene.stop();
     this.game_.restartAt(r.level + 1, { grew: true });
   }

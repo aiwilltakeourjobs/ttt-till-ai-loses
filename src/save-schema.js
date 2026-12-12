@@ -2,7 +2,7 @@
 // field-by-field check. No SDK import, so tools/ai/test.mjs can run it in Node.
 import { MAX_LEVEL } from './ai/levels.js';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const MODES = ['easy', 'medium', 'hard'];
 
 export const fresh = () => ({
@@ -20,7 +20,8 @@ export const fresh = () => ({
   endless: { wins: 0 },
   seenIntros: [],
   // threatArrows: highlight the AI's winning cells; myThreats: also highlight your own
-  settings: { music: 0.5, sfx: true, haptics: true, threatArrows: true, myThreats: false, aimConfirm: 'auto' },
+  // ('auto' = on for boards 1-2 and on Easy, off otherwise; true / false once you set it yourself)
+  settings: { music: 0.5, sfx: true, haptics: true, threatArrows: true, myThreats: 'auto', aimConfirm: 'auto' },
   stats: { games: 0, wins: 0, draws: 0, placed: 0, bombs: 0, playMs: 0 },
 });
 
@@ -29,6 +30,9 @@ export const migrations = {
   // v2: opponent modes. Players from v1 get Medium (the old AI was closest to it), no Hard wins yet,
   // and "Show threats" now means the AI's threats only, with your own as a separate setting (off).
   1: (s) => ({ ...s, v: 2, mode: 'medium', hard: '', settings: { ...obj(s.settings), myThreats: false } }),
+  // v3: "Show my winning moves" gets an automatic default (boards 1-2 and Easy). Off was the old
+  // default, so an off becomes 'auto'; an on that someone chose stays on.
+  2: (s) => ({ ...s, v: 3, settings: { ...obj(s.settings), myThreats: obj(s.settings).myThreats === true ? true : 'auto' } }),
 };
 
 const isInt = (v) => Number.isInteger(v);
@@ -44,7 +48,7 @@ function cleanRun(r) {
     if (!Array.isArray(m) || m.length !== 2 || ![1, 2, 3].includes(m[0]) || !isInt(m[1]) || m[1] < 0 || m[1] >= 10000) return null;
   }
   // gen: generator version the run was played on; Game drops runs from another one
-  const run = { level: r.level, gen: isInt(r.gen) ? r.gen : 0, seed: 1, moves: r.moves, undos: intIn(r.undos, 0, 1e6, 0), hints: intIn(r.hints, 0, 1e6, 0) };
+  const run = { level: r.level, gen: isInt(r.gen) ? r.gen : 0, seed: intIn(r.seed, 1, 1e6, 1), moves: r.moves, undos: intIn(r.undos, 0, 1e6, 0), hints: intIn(r.hints, 0, 1e6, 0) };
   // the opponent a board in progress was started with (a mode change applies from the next board)
   if (MODES.includes(r.mode)) run.mode = r.mode;
   return run;
@@ -79,7 +83,7 @@ export function sanitize(s) {
     sfx: bool('sfx'),
     haptics: bool('haptics'),
     threatArrows: bool('threatArrows'),
-    myThreats: bool('myThreats'),
+    myThreats: typeof st.myThreats === 'boolean' || st.myThreats === 'auto' ? st.myThreats : base.settings.myThreats,
     aimConfirm: ['auto', 'always', 'off'].includes(st.aimConfirm) ? st.aimConfirm : base.settings.aimConfirm,
   };
   const ss = obj(s.stats);

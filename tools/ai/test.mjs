@@ -7,6 +7,8 @@ import {
   chooseMove, DIFFICULTY, levelConfig, playGame, paramsFor, skillFor, aiSkillFor, aiModeFor, twistsFor, isBoss, MODES, MAX_LEVEL,
 } from '../../src/ai/index.js';
 import { migrate, sanitize, SAVE_VERSION } from '../../src/save-schema.js';
+import { BOARD3, transformBoard, symmetriesFor } from '../../src/ai/levels.js';
+import { makeForcedWin } from './forced-win.mjs';
 
 let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => {
@@ -14,6 +16,45 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
 };
 const SKILLS = Object.keys(DIFFICULTY);
+
+// ------------------------------------------------- early boards ask something
+{
+  const rocksOf = (cfg) => { const r = []; cfg.board.cells.forEach((v, i) => v === ROCK && r.push(i)); return r; };
+  // an open 4x4 (3 in a row) is a forced win on the 3rd stone: the reason board 3 has its own layouts
+  const fw4 = makeForcedWin(4, 3);
+  check('open 4x4 K3 is a 3-stone forced win (why board 3 needs rocks)', fw4([], 4) === 3);
+  const depths = new Set();
+  let bad = 0;
+  for (let attempt = 0; attempt < BOARD3.length * 8; attempt++) {
+    const cfg = levelConfig(3, attempt + 1);
+    const d = fw4(rocksOf(cfg), 7);
+    depths.add(d);
+    if (!(d >= 4 && d <= 5) || cfg.winLength !== 3) bad++;
+  }
+  check(`board 3: every layout and copy needs 4-5 stones to force a win (${BOARD3.length * 8} boards)`, bad === 0, `depths seen: ${[...depths].join(', ')}`);
+  for (const L of [4, 5]) {
+    const n = L + 1, fw = makeForcedWin(n, 4);
+    let quick = 0;
+    for (let a = 0; a < 8; a++) if (fw(rocksOf(levelConfig(L, a + 1)), 4) <= 4) quick++;
+    check(`board ${L} (${n}x${n}, 4 in a row): no forced win in 4 stones, all 8 copies`, quick === 0);
+  }
+  // retries: mirror / rotated copies, same features
+  const count = (b, f) => { let k = 0; for (let i = 0; i < b.cells.length; i++) if (f(b, i)) k++; return k; };
+  let same = true, differs = false;
+  for (const L of [5, 12, 25, 47, 99]) {
+    const a = levelConfig(L, 1).board, b = levelConfig(L, 2).board;
+    for (const f of [(x, i) => x.cells[i] === ROCK, (x, i) => x.tiles[i] === T_BOMB, (x, i) => x.cells[i] === 1, (x, i) => x.tiles[i] >= T_DOWN]) if (count(a, f) !== count(b, f)) same = false;
+    if (a.cells.some((v, i) => v !== b.cells[i]) || a.tiles.some((v, i) => v !== b.tiles[i])) differs = true;
+  }
+  check('a retry plays a mirror / rotated copy: same rocks, bombs, outposts and arrows', same && differs);
+  // arrows turn with the board; boards 10-14 (all arrows down) only mirror left-right
+  const g = createBoard(3);
+  g.tiles[1] = T_DOWN;
+  check('transformBoard turns slide arrows (swap x/y: down -> right)', transformBoard(g, 4).tiles[3] === T_RIGHT);
+  let downOnly = true;
+  for (let a = 1; a <= 4; a++) levelConfig(12, a).board.tiles.forEach((t) => { if (t > T_DOWN) downOnly = false; });
+  check('boards 10-14 keep every arrow pointing down on retries', downOnly && symmetriesFor(12).length === 2);
+}
 
 // ---------------------------------------------------------------- outposts
 {
@@ -235,7 +276,8 @@ function tacticalPosition(size, K, owner, other, r) {
   for (let L = 1; L <= MAX_LEVEL; L++) if (isBoss(L) !== (L % 10 === 9) || (isBoss(L) && levelConfig(L).first !== 2)) bosses++;
   check('a boss (AI first) on every 10th board', bosses === 0);
   let bad = 0;
-  for (let L = 3; L <= 9; L++) {
+  // board 3 is the exception: its rocks sit in the middle on purpose (to break the 3-move fork, above)
+  for (let L = 4; L <= 9; L++) {
     const c = levelConfig(L), n = c.size, b = c.board;
     const lo = Math.floor((n - 1) / 2), hi = Math.ceil((n - 1) / 2);
     let features = 0;
@@ -248,17 +290,19 @@ function tacticalPosition(size, K, owner, other, r) {
     }
     if (!features) bad++;
   }
-  check('boards 3-9: a few rocks / bombs, never on the centre cells', bad === 0);
+  check('boards 4-9: a few rocks / bombs, never on the centre cells (board 3 has its own layouts)', bad === 0 && levelConfig(3).board.cells.includes(ROCK));
 }
 
 // -------------------------------------------------------------------- saves
 {
   const v1 = { v: 1, best: 12, next: 13, stars: '332211', settings: { music: 0.3, sfx: false, threatArrows: true, aimConfirm: 'off' } };
   const m = migrate(v1);
-  check('save v1 -> v2: Medium, no Hard wins, own threats off, old settings kept', m.v === SAVE_VERSION && m.mode === 'medium' && m.hard === ''
-    && m.settings.myThreats === false && m.settings.threatArrows === true && m.settings.sfx === false && m.settings.aimConfirm === 'off' && m.best === 12);
+  check('save v1 -> v3: Medium, no Hard wins, own threats auto, old settings kept', m.v === SAVE_VERSION && SAVE_VERSION === 3 && m.mode === 'medium' && m.hard === ''
+    && m.settings.myThreats === 'auto' && m.settings.threatArrows === true && m.settings.sfx === false && m.settings.aimConfirm === 'off' && m.best === 12);
   const f = migrate(null);
-  check('fresh save: Medium, AI threats on, own threats off', f.mode === 'medium' && f.settings.threatArrows && !f.settings.myThreats);
+  check('fresh save: Medium, AI threats on, own threats auto (boards 1-2 and Easy)', f.mode === 'medium' && f.settings.threatArrows && f.settings.myThreats === 'auto');
+  const on2 = migrate({ v: 2, settings: { myThreats: true } }), off2 = migrate({ v: 2, settings: { myThreats: false } });
+  check('save v2 -> v3: a chosen "on" stays on, the old default "off" becomes auto', on2.settings.myThreats === true && off2.settings.myThreats === 'auto');
   const bad2 = sanitize({ v: 2, mode: 'nightmare', hard: '1x1', run: { level: 3, moves: [], mode: 'hard' } });
   check('save: unknown mode -> Medium, broken Hard marks dropped, a run keeps its mode', bad2.mode === 'medium' && bad2.hard === '' && bad2.run.mode === 'hard');
 }

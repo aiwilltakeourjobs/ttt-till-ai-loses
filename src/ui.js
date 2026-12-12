@@ -1,6 +1,6 @@
 // UI helpers: text, Kenney 9-slice buttons, round icon buttons, panels.
 import { FONT } from './config.js';
-import { sfx } from './sound.js';
+import { sfx, isMuted, isSiteMuted, toggleSound } from './sound.js';
 import { tap, font } from './layout.js';
 
 export function text(scene, x, y, str, size = 28, color = '#ffffff', style = {}) {
@@ -117,11 +117,14 @@ export function enableScroll(scene, contentH) {
   return max;
 }
 
-/** Stars row (0-3 filled). */
+/** Cream card colour: matches the paper board instead of a stark white. */
+export const CARD = 0xfbf6ea;
+
+/** Stars row (0-3 filled), flat stars to match the board style. */
 export function starsRow(scene, x, y, n, size = 44, gap = 8) {
   const out = [];
   for (let i = 0; i < 3; i++) {
-    const s = scene.add.image(x + (i - 1) * (size + gap), y, i < n ? 'ui_star' : 'ui_star_empty').setDisplaySize(size, size * 0.94);
+    const s = scene.add.image(x + (i - 1) * (size + gap), y, i < n ? 'flatstar' : 'flatstar_empty').setDisplaySize(size, size);
     out.push(s);
   }
   return out;
@@ -166,13 +169,14 @@ export function vstack(scene, rows, { gap = 16, hgap = 16 } = {}) {
 }
 
 /** Lay several vstacks side by side (columns), centred. */
-export function hstack(scene, cols, gap = 40) {
+export function hstack(scene, cols, gap = 40, { top = false } = {}) {
   const c = scene.add.container(0, 0);
   const W = cols.reduce((a, k) => a + k.width, 0) + gap * (cols.length - 1);
   const H = Math.max(...cols.map((k) => k.height));
   let x = -W / 2;
   for (const k of cols) {
-    k.setPosition(x + k.width / 2, 0);
+    // top: columns share a top edge (sections side by side); default: centred vertically
+    k.setPosition(x + k.width / 2, top ? -H / 2 + k.height / 2 : 0);
     c.add(k);
     x += k.width + gap;
   }
@@ -184,7 +188,7 @@ export function hstack(scene, cols, gap = 40) {
  * A white card around `content`, centred in the scene. Scales down only if it still does
  * not fit (margin in game px). Returns the wrapper container.
  */
-export function card(scene, content, { pad = 36, minW = 0, margin = 16, color = 0xffffff, fit = true, scroll = false } = {}) {
+export function card(scene, content, { pad = 36, minW = 0, margin = 16, color = CARD, fit = true, scroll = false } = {}) {
   const { width: SW, height: SH } = scene.scale;
   const w = Math.max(minW, content.width + 2 * pad), h = content.height + 2 * pad;
   const g = scene.add.graphics();
@@ -229,7 +233,7 @@ export function modePicker(scene, w, get, onPick, { dark = false } = {}) {
   const c = scene.add.container(0, 0);
   const segW = w / 3;
   const bg = scene.add.graphics();
-  bg.fillStyle(dark ? 0x0b1020 : 0xe9ecf3, dark ? 0.55 : 1);
+  bg.fillStyle(dark ? 0x0b1020 : 0xece5d6, dark ? 0.55 : 1);
   bg.fillRoundedRect(-w / 2, by - h / 2, w, h, h / 2);
   const sel = scene.add.graphics();
   c.add([bg, sel]);
@@ -292,4 +296,66 @@ export function hardBadge(scene, x, y, size) {
   c.add(g);
   c.setSize(size, size);
   return c;
+}
+
+// ------------------------------------------------------------ switches, sound
+
+/**
+ * A settings row: label on the left, an on/off switch on the right; the whole row is the tap
+ * target. enabled() false: drawn faded and not tappable. Returns a Container (w x tap height).
+ */
+export function switchRow(scene, label, get, flip, enabled, w, { dark = false } = {}) {
+  const sh = tap(30, 26), sw = Math.round(sh * 2.3);
+  // a long label wraps onto a second line instead of shrinking below a readable size
+  const t = text(scene, -w / 2, 0, label, font(22, 15), dark ? '#ffffff' : '#2d3142', { wordWrap: { width: w - sw - 16 }, align: 'left' }).setOrigin(0, 0.5);
+  const h = Math.max(tap(46), Math.ceil(t.height + 8));
+  const sx = w / 2 - sw / 2;
+  const g = scene.add.graphics();
+  const word = text(scene, 0, 0, '', font(14, 14), '#ffffff', { fontStyle: '700' });
+  const sync = () => {
+    const on = get();
+    g.clear();
+    g.fillStyle(on ? 0x23a26d : 0xb9b2a3, 1);
+    g.fillRoundedRect(sx - sw / 2, -sh / 2, sw, sh, sh / 2);
+    g.fillStyle(0xffffff, 1);
+    g.fillCircle(on ? sx + sw / 2 - sh / 2 : sx - sw / 2 + sh / 2, 0, sh / 2 - 3);
+    // the word sits in the free half, centred between the track's end and the knob
+    word.setText(on ? 'ON' : 'OFF').setColor(on ? '#ffffff' : '#4a4436').setPosition(on ? sx - sh / 2 : sx + sh / 2, 0);
+  };
+  sync();
+  const c = scene.add.container(0, 0, [t, g, word]);
+  c.setSize(w, h);
+  if (!enabled()) {
+    c.setAlpha(0.45);
+    return c;
+  }
+  const hit = scene.add.rectangle(0, 0, w, h, 0x000000, 0).setInteractive({ useHandCursor: true });
+  hit.on('pointerup', () => {
+    if (scene.dragScroll) return;
+    flip();
+    sync();
+    sfx(scene, 'click', { volume: 0.5 });
+  });
+  c.add(hit);
+  c.sync = sync;
+  return c;
+}
+
+/**
+ * The sound button: a clear speaker, with a cross when muted (by you or by the site). Never
+ * greyed out: when the site has muted the game, a tap says so instead (onSiteMuted).
+ */
+export function soundButton(scene, x, y, size, onSiteMuted) {
+  const b = iconButton(scene, x, y, isMuted() ? 'i_spkOff' : 'i_spkOn', () => {
+    if (isSiteMuted()) onSiteMuted?.();
+    else toggleSound();
+    b.sync();
+  }, { size });
+  b.sync = () => {
+    const off = isMuted();
+    b.setIcon(off ? 'i_spkOff' : 'i_spkOn');
+    b.icon.setTint(off ? 0xd64545 : 0x3a3f55);
+  };
+  b.sync();
+  return b;
 }

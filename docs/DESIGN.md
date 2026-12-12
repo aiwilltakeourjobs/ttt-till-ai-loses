@@ -269,6 +269,15 @@ Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and
 - A tap during the AI's turn shakes the turn line and shows "Wait for the AI's move".
 - The AI's turn: 160–390 ms pause (by skill) plus a 120 ms drop; the move itself takes < 50 ms even on 100×100. "Tap twice to place" (Auto) applies only to big pannable boards with small cells.
 
+### 8.3 Look and settings (tester round 1, polish)
+- Sound button: a drawn speaker, with a red cross when muted (by you or by the site). It is never greyed out; when the site has muted the game, a tap says so.
+- Menu: a Settings gear (Sound, Music, Vibration, the two threat settings, Tap twice), all as real ON/OFF switches, the same switches as in Pause.
+- Cards are cream (matching the paper board), stars are flat.
+- Themes differ in board style, not just colour: ruled paper, dotted slate, inset tiles, wood grain, glowing lines, blueprint sub-grid, hand-drawn ink, embossed gold. New theme **Ember**, unlocked by 10 boards won on Hard. New skins **Pixel** (★45) and **Bubble** (★130).
+- Style screen: both sections use the same column count (one that divides 12 themes and 8 skins: no orphan rows), lock badges sit in the tile corner in both sections.
+- Level picker: rows start at the left edge, the padlock sits under the label, the boss crown and Hard badge poke out of the tile corners, boards far beyond your reach fade.
+- HUD: FREE / AD pills on the top-right corner of their button, grey when the button can't be used; touch tablets get a 25% bigger HUD.
+
 ## 9. Juice list
 
 **Placing**

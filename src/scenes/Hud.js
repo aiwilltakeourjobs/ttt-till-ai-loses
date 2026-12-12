@@ -4,9 +4,9 @@ import { PLAYER, AI, WILDCARD } from '../ai/index.js';
 import { CELL } from '../config.js';
 import { layout, font } from '../layout.js';
 import { currentTheme, playerColor, hex, lighten } from '../theme.js';
-import { isMuted, isSiteMuted, toggleSound, sfx } from '../sound.js';
+import { sfx } from '../sound.js';
 import { getSave } from '../save.js';
-import { iconButton, text, MODE_INFO } from '../ui.js';
+import { iconButton, text, MODE_INFO, soundButton } from '../ui.js';
 
 const WHO = { [PLAYER]: 'Your turn', [AI]: 'AI is thinking', [WILDCARD]: 'Wildcard is moving' };
 const END = {
@@ -95,12 +95,10 @@ export class HudScene extends Phaser.Scene {
     // right side: hint, undo, sound
     this.hintBtn = iconButton(this, bx(2), r1, 'i_question', () => this.requestHint(), { size: B, color: 'yellow' });
     this.undoBtn = iconButton(this, bx(1), r1, 'i_return', () => this.requestUndo(), { size: B, color: 'blue' });
-    this.soundBtn = iconButton(this, bx(0), r1, 'i_audioOn', () => {
-      toggleSound();
-      this.refreshSound();
-    }, { size: B });
-    this.hintBadge = this.badge(bx(2), r1 + B / 2 - 2).setScale(u);
-    this.undoBadge = this.badge(bx(1), r1 + B / 2 - 2).setScale(u);
+    this.soundBtn = soundButton(this, bx(0), r1, B, () => this.toast('Sound is muted in the site settings'));
+    // FREE / AD pills sit on the top-right corner of their button, never over its icon
+    this.hintBadge = this.badge(bx(2) + B * 0.36, r1 - B * 0.38).setScale(u);
+    this.undoBadge = this.badge(bx(1) + B * 0.36, r1 - B * 0.38).setScale(u);
     this.bar.add([this.hintBtn, this.undoBtn, this.soundBtn, this.hintBadge, this.undoBadge]);
 
     // portrait with a pannable board: a strip under the board for the minimap, counter and zoom
@@ -211,12 +209,16 @@ export class HudScene extends Phaser.Scene {
     // >= 14 CSS px once the container's ui scale is applied
     const t = text(this, 0, 0, '', Math.round(Math.max(13, 14.5 / (layout.k * layout.ui))), '#ffffff', { fontStyle: '700' });
     c.add([bg, t]);
-    c.set = (label, color) => {
+    c.set = (label, color, on = true) => {
       bg.clear();
       if (!label) return c.setVisible(false);
       c.setVisible(true);
       t.setText(label);
-      bg.fillStyle(color, 1);
+      // unavailable (not your turn, nothing to undo, ad running): a grey pill, not a green one
+      bg.fillStyle(on ? color : 0x5d6478, 1);
+      t.setAlpha(on ? 1 : 0.7);
+      bg.lineStyle(2, 0x0b1020, 1);
+      bg.strokeRoundedRect(-t.width / 2 - 7, -(t.height + 2) / 2, t.width + 14, t.height + 2, (t.height + 2) / 2);
       const h = t.height + 2;
       bg.fillRoundedRect(-t.width / 2 - 7, -h / 2, t.width + 14, h, h / 2);
       return c;
@@ -225,9 +227,7 @@ export class HudScene extends Phaser.Scene {
   }
 
   refreshSound() {
-    if (!this.soundBtn) return;
-    this.soundBtn.setIcon(isMuted() ? 'i_audioOff' : 'i_audioOn');
-    this.soundBtn.setEnabled(!isSiteMuted());
+    this.soundBtn?.sync();
   }
 
   // ------------------------------------------------------------ title screen
@@ -303,10 +303,12 @@ export class HudScene extends Phaser.Scene {
 
     const freeU = g.freeUndo, freeH = g.freeHint;
     const ads = cg.adsAvailable;
-    this.undoBtn.setEnabled(g.canUndo() && (freeU || ads) && !this.busy);
-    this.hintBtn.setEnabled(g.canHint() && (freeH || ads) && !this.busy);
-    this.undoBadge.set(freeU ? 'FREE' : ads ? '▶ AD' : '', freeU ? 0x23a26d : 0x7b5cff);
-    this.hintBadge.set(freeH ? 'FREE' : ads ? '▶ AD' : '', freeH ? 0x23a26d : 0x7b5cff);
+    const undoOn = g.canUndo() && (freeU || ads) && !this.busy;
+    const hintOn = g.canHint() && (freeH || ads) && !this.busy;
+    this.undoBtn.setEnabled(undoOn);
+    this.hintBtn.setEnabled(hintOn);
+    this.undoBadge.set(freeU ? 'FREE' : ads ? '▶ AD' : '', freeU ? 0x23a26d : 0x7b5cff, undoOn);
+    this.hintBadge.set(freeH ? 'FREE' : ads ? '▶ AD' : '', freeH ? 0x23a26d : 0x7b5cff, hintOn);
     if (this.mini) this.drawMinimap(true);
   }
 

@@ -2,11 +2,14 @@ import Phaser from 'phaser';
 import cg from '@cg';
 import { BANDS, MAX_LEVEL, sizeFor, isBoss } from '../ai/index.js';
 import { getSave, starsFor, isSkipped, maxOpenLevel, totalStars } from '../save.js';
-import { currentTheme, hex } from '../theme.js';
+import { currentTheme, hex, lighten } from '../theme.js';
 import { iconButton, text } from '../ui.js';
 import { sfx } from '../sound.js';
+import { layout, updateLayout, tap, font } from '../layout.js';
 
-// Levels: all 99 boards, one row per band of ten.
+// Levels: all 99 boards, ten per band. Wide screens put the band name beside its row;
+// narrow ones put it above, with 5 boards per row. Tiles stay finger-sized, so on small
+// screens the grid scrolls (drag or wheel) under a fixed header.
 export class LevelsScene extends Phaser.Scene {
   constructor() {
     super('Levels');
@@ -14,29 +17,86 @@ export class LevelsScene extends Phaser.Scene {
 
   create() {
     cg.gameplayStop();
-    const { width: W } = this.scale;
     // scene keyboard listeners outlive a stopped scene in Phaser, so drop them on shutdown
     this.events.once('shutdown', () => this.input.keyboard?.removeAllListeners());
+    const onRelayout = () => this.scene.restart();
+    this.game.events.on('relayout', onRelayout);
+    this.events.once('shutdown', () => this.game.events.off('relayout', onRelayout));
+    updateLayout(this);
+    const { width: W, height: H } = this.scale;
     const s = getSave();
     const t = currentTheme();
-    this.cameras.main.setBackgroundColor(hex(t.table));
-    iconButton(this, 44, 40, 'i_home', () => this.scene.start('Menu'), { size: 54 });
-    text(this, W / 2, 40, 'Boards', 40, '#ffffff', { fontStyle: '700' });
-    text(this, W - 40, 40, `★ ${totalStars()} / ${MAX_LEVEL * 3}`, 24, '#ffd23f', { fontStyle: '700' }).setOrigin(1, 0.5);
+    const cam = this.cameras.main;
+    cam.setBackgroundColor(hex(t.table));
 
+    // tiles: at least ~56 x 47 CSS px
+    const tileW = Math.max(100, Math.round(56 / layout.k)), tileH = Math.max(52, Math.round(47 / layout.k));
+    const gap = Math.round(Math.max(7, 6 / layout.k));
+    const pad = Math.round(16 * layout.ui);
+    const labelSize = font(19, 14.5);
+    const labelW = Math.round(labelSize * 6.5);
+    const row10 = 10 * tileW + 9 * gap;
+    const side = labelW + 14 + row10 + 2 * pad <= W; // band name beside a row of 10
+    const cols = side || row10 + 2 * pad <= W ? 10 : 5;
+    const tw = side ? tileW : Math.min(Math.round(tileW * 1.4), Math.floor((W - 2 * pad - (cols - 1) * gap) / cols));
+    const gridW = cols * tw + (cols - 1) * gap;
+    const left = side ? Math.round((W - (labelW + 14 + gridW)) / 2) + labelW + 14 : Math.round((W - gridW) / 2);
+
+    const hb = tap(54), headH = hb + 2 * pad;
     const open = maxOpenLevel();
-    const tileW = 100, tileH = 52, gapX = 8, gapY = 7, left = 170, top = 88;
+    let y = headH + pad;
+    let currentY = y;
     BANDS.forEach((band, row) => {
-      const y = top + row * (tileH + gapY) + tileH / 2;
       const bandOpen = band.from <= open;
-      text(this, left - 14, y, band.name, 19, bandOpen ? '#ffffff' : '#7b86a0', { fontStyle: '700' }).setOrigin(1, 0.5);
-      for (let col = 0; col < 10; col++) {
-        const level = row === 0 ? col : row * 10 + col;
-        if (level < 1 || level > MAX_LEVEL) continue;
-        const x = left + col * (tileW + gapX) + tileW / 2;
-        this.tile(x, y, tileW, tileH, level, level <= open, s.next === level);
+      const ink = bandOpen ? '#ffffff' : '#7b86a0';
+      if (!side) {
+        text(this, left, y + labelSize * 0.7, band.name, labelSize, ink, { fontStyle: '700' }).setOrigin(0, 0.5);
+        y += Math.round(labelSize * 1.6);
       }
+      for (let slot = 0; slot < 10; slot++) {
+        // slot 0 of the first band is empty (there is no level 0), so columns line up
+        const level = row * 10 + slot;
+        if (level < 1 || level > MAX_LEVEL) continue;
+        const r = Math.floor(slot / cols), c = slot % cols;
+        const x = left + c * (tw + gap) + tw / 2, ty = y + r * (tileH + gap) + tileH / 2;
+        if (level === s.next) currentY = ty;
+        this.tile(x, ty, tw, tileH, level, level <= open, s.next === level);
+      }
+      if (side) text(this, left - 14, y + tileH / 2, band.name, labelSize, ink, { fontStyle: '700' }).setOrigin(1, 0.5);
+      y += Math.ceil(10 / cols) * (tileH + gap) + (side ? 0 : gap);
     });
+    const contentH = y + pad;
+
+    // header (stays put while the grid scrolls; takes its own taps)
+    const hg = this.add.graphics().setScrollFactor(0).setDepth(10);
+    hg.fillStyle(lighten(t.table, -0.25), 1);
+    hg.fillRect(0, 0, W, headH);
+    this.add.zone(0, 0, W, headH).setOrigin(0).setScrollFactor(0).setDepth(10).setInteractive();
+    iconButton(this, pad + hb / 2, headH / 2, 'i_home', () => this.scene.start('Menu'), { size: hb }).setScrollFactor(0).setDepth(11);
+    text(this, W / 2, headH / 2, 'Boards', font(40, 20), '#ffffff', { fontStyle: '700' }).setScrollFactor(0).setDepth(11);
+    text(this, W - pad, headH / 2, `★ ${totalStars()} / ${MAX_LEVEL * 3}`, font(24, 14), '#ffd23f', { fontStyle: '700' })
+      .setOrigin(1, 0.5).setScrollFactor(0).setDepth(11);
+
+    // scrolling, only when the grid is taller than the screen
+    const maxScroll = Math.max(0, contentH - H);
+    cam.setBounds(0, 0, W, Math.max(H, contentH));
+    cam.scrollY = Phaser.Math.Clamp(currentY - H / 2, 0, maxScroll);
+    this.dragMoved = false;
+    if (maxScroll > 0) {
+      let start = null;
+      this.input.on('pointerdown', (p) => { start = { y: p.y, sy: cam.scrollY }; this.dragMoved = false; });
+      this.input.on('pointermove', (p) => {
+        if (!start || !p.isDown) return;
+        if (Math.abs(p.y - start.y) > 10) this.dragMoved = true;
+        if (this.dragMoved) cam.scrollY = Phaser.Math.Clamp(start.sy - (p.y - start.y), 0, maxScroll);
+      });
+      this.input.on('pointerup', () => { start = null; });
+      this.input.on('wheel', (_p, _o, _dx, dy) => { cam.scrollY = Phaser.Math.Clamp(cam.scrollY + dy, 0, maxScroll); });
+      // a soft shade at the bottom edge: there is more below
+      const fade = this.add.graphics().setScrollFactor(0).setDepth(9);
+      fade.fillGradientStyle(0x000000, 0x000000, 0x000000, 0x000000, 0, 0, 0.35, 0.35);
+      fade.fillRect(0, H - 40, W, 40);
+    }
     this.input.keyboard.once('keydown-ESC', () => this.scene.start('Menu'));
   }
 
@@ -44,6 +104,7 @@ export class LevelsScene extends Phaser.Scene {
     const n = sizeFor(level);
     const boss = isBoss(level);
     const stars = starsFor(level);
+    const skipped = isSkipped(level);
     const c = this.add.container(x, y);
     const g = this.add.graphics();
     const fill = !unlocked ? 0x3a4560 : current ? 0x3ddc97 : boss ? 0xffd23f : 0xffffff;
@@ -53,20 +114,25 @@ export class LevelsScene extends Phaser.Scene {
     g.fillRoundedRect(-w / 2, -h / 2, w, h, 12);
     c.add(g);
     const ink = !unlocked ? '#8a94ad' : '#2d3142';
-    c.add(text(this, 0, unlocked && stars ? -9 : 0, `${n}×${n}`, 20, ink, { fontStyle: '700' }));
+    const fs = Math.round(h * 0.38), ic = Math.round(h * 0.3);
+    const label = text(this, 0, unlocked && (stars || skipped) ? -h * 0.17 : 0, `${n}×${n}`, fs, ink, { fontStyle: '700' });
+    if (label.width > w - 10) label.setScale((w - 10) / label.width);
+    c.add(label);
     if (!unlocked) {
-      c.add(this.add.image(w / 2 - 14, -h / 2 + 14, 'i_locked').setDisplaySize(16, 16).setTint(0x8a94ad));
-    } else if (stars || isSkipped(level)) {
-      if (isSkipped(level)) c.add(text(this, 0, 14, 'skipped', 13, '#4a5068'));
-      else for (let k = 0; k < 3; k++) c.add(this.add.image((k - 1) * 18, 15, k < stars ? 'ui_star' : 'ui_star_empty').setDisplaySize(16, 15));
+      c.add(this.add.image(w / 2 - ic * 0.8, -h / 2 + ic * 0.8, 'i_locked').setDisplaySize(ic, ic).setTint(0x8a94ad));
+    } else if (skipped) {
+      c.add(text(this, 0, h * 0.27, 'skipped', Math.round(Math.max(h * 0.24, 14.5 / layout.k)), '#4a5068'));
+    } else if (stars) {
+      for (let k = 0; k < 3; k++) c.add(this.add.image((k - 1) * ic * 1.15, h * 0.27, k < stars ? 'ui_star' : 'ui_star_empty').setDisplaySize(ic, ic * 0.94));
     }
-    if (boss) c.add(this.add.image(-w / 2 + 14, -h / 2 + 12, 'i_crown').setDisplaySize(18, 18).setTint(unlocked ? 0xb8860b : 0x8a94ad));
+    if (boss) c.add(this.add.image(-w / 2 + ic * 0.85, -h / 2 + ic * 0.75, 'i_crown').setDisplaySize(ic * 1.1, ic * 1.1).setTint(unlocked ? 0xb8860b : 0x8a94ad));
     if (current) this.tweens.add({ targets: c, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     if (!unlocked) return;
     const hit = this.add.zone(x, y, w, h).setInteractive({ useHandCursor: true });
     hit.on('pointerover', () => c.setAlpha(0.85));
     hit.on('pointerout', () => c.setAlpha(1));
     hit.on('pointerup', () => {
+      if (this.dragMoved) return; // that was a scroll, not a tap
       sfx(this, 'click', { volume: 0.5 });
       const s = getSave();
       this.scene.start('Game', { level, resume: !!(s.run && s.run.level === level) });

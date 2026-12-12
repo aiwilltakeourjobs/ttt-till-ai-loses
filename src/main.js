@@ -14,7 +14,8 @@
 
 import Phaser from 'phaser';
 import cg from '@cg';
-import { GAME_ID, WIDTH, HEIGHT } from './config.js';
+import { GAME_ID } from './config.js';
+import { sizeFor } from './layout.js';
 import { initSound } from './sound.js';
 import { getSave } from './save.js';
 import { BootScene } from './scenes/Boot.js';
@@ -30,6 +31,13 @@ async function boot() {
   await cg.init({ gameId: GAME_ID }); // never throws; falls back when the SDK is unavailable
   getSave(); // read the save once, after the SDK's Data module is ready
 
+  const host = document.getElementById('game');
+  const viewport = () => {
+    const r = host.getBoundingClientRect();
+    return sizeFor(r.width || window.innerWidth, r.height || window.innerHeight);
+  };
+  const start = viewport();
+
   const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',
@@ -39,8 +47,8 @@ async function boot() {
     scale: {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
-      width: WIDTH,
-      height: HEIGHT,
+      width: start.w,
+      height: start.h,
     },
     render: { antialias: true, roundPixels: false },
     // capture Space and the arrow keys so they move the cursor instead of scrolling the host page
@@ -48,6 +56,24 @@ async function boot() {
     scene: [BootScene, PreloadScene, MenuScene, LevelsScene, GameScene, HudScene, OverlayScene],
   });
   initSound(game);
+
+  // Resize / rotation: give the canvas the viewport's new shape, then let every running
+  // scene lay itself out again ('relayout'). Game state is kept; nothing restarts the board.
+  let pending = 0;
+  const onResize = () => {
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      const next = viewport();
+      const s = game.scale;
+      s.getParentBounds(); // re-measure now: Phaser would only do it on its next step, after our relayout
+      if (Math.abs(next.w - s.width) > 2 || Math.abs(next.h - s.height) > 2) s.setGameSize(next.w, next.h);
+      else s.refresh(); // same shape, new CSS size: refit (touch sizes depend on it)
+      game.events.emit('relayout');
+    }, 120);
+  };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', onResize);
+  window.visualViewport?.addEventListener('resize', onResize);
 
   if (cg.env !== 'crazygames') window.cgDebug = { cg, game };
   cg.hasAdblock().then((blocked) => blocked && console.info('Adblock detected; the game keeps working without ads.'));

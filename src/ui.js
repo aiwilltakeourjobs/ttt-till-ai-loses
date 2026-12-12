@@ -1,6 +1,7 @@
 // UI helpers: text, Kenney 9-slice buttons, round icon buttons, panels.
 import { FONT } from './config.js';
 import { sfx } from './sound.js';
+import { tap, font } from './layout.js';
 
 export function text(scene, x, y, str, size = 28, color = '#ffffff', style = {}) {
   return scene.add
@@ -26,12 +27,18 @@ function pressable(scene, hit, c, onClick, getEnabled) {
  * Returns a Container with setEnabled(bool) and setLabel(str).
  */
 export function button(scene, x, y, label, onClick, { width = 320, height = 72, color = 'green', size = 30, icon = null, textColor } = {}) {
-  const bg = scene.add.nineslice(0, 0, `btn_${color}`, undefined, width, height, 14, 14, 14, 18);
+  // never smaller than a fingertip (46 CSS px) or a readable label (17 CSS px) on this screen
+  height = tap(height);
+  size = font(size, 17);
   const tc = textColor ?? (color === 'yellow' || color === 'grey' ? '#3a3f55' : '#ffffff');
-  const t = text(scene, icon ? 22 : 0, -3, label, size, tc, { fontStyle: '700' });
+  const t = text(scene, 0, -3, label, size, tc, { fontStyle: '700' });
+  const iconW = icon ? size * 1.1 + 10 : 0;
+  width = Math.max(width, Math.round(t.width + iconW + size * 1.4));
+  if (icon) t.x = iconW / 2;
+  const bg = scene.add.nineslice(0, 0, `btn_${color}`, undefined, width, height, 14, 14, 14, 18);
   const parts = [bg, t];
   if (icon) {
-    const ic = scene.add.image(-t.width / 2 - 4, -3, icon).setDisplaySize(size * 1.1, size * 1.1);
+    const ic = scene.add.image(t.x - t.width / 2 - size * 0.55 - 10, -3, icon).setDisplaySize(size * 1.1, size * 1.1);
     if (tc !== '#ffffff') ic.setTint(0x3a3f55);
     parts.push(ic);
   }
@@ -57,6 +64,7 @@ export function iconButton(scene, x, y, icon, onClick, { size = 56, color = 'gre
   ic.setTint(iconTint ?? (color === 'grey' || color === 'yellow' ? 0x3a3f55 : 0xffffff));
   const c = scene.add.container(x, y, [bg, ic]);
   c.baseScale = 1;
+  c.setSize(size, size);
   let enabled = true;
   pressable(scene, bg, c, onClick, () => enabled);
   c.setEnabled = (v) => {
@@ -94,4 +102,77 @@ export function starsRow(scene, x, y, n, size = 44, gap = 8) {
     out.push(s);
   }
   return out;
+}
+
+// ------------------------------------------------------------ flow layout
+// Popups are built from measured pieces instead of fixed coordinates, so they work on any
+// screen: vstack() puts rows under each other, card() wraps them in a panel, centres it and
+// only scales it down if it still does not fit.
+
+const sizeOf = (o) => ({ w: o.displayWidth ?? o.width ?? 0, h: o.displayHeight ?? o.height ?? 0 });
+
+/**
+ * rows: game objects (centred origin) or arrays of them (laid side by side). A number is a
+ * spacer of that height. Returns a Container centred on (0,0) with width/height set.
+ */
+export function vstack(scene, rows, { gap = 16, hgap = 16 } = {}) {
+  const c = scene.add.container(0, 0);
+  const measured = rows.map((r) => {
+    if (typeof r === 'number') return { spacer: r, w: 0, h: r };
+    const items = Array.isArray(r) ? r.filter(Boolean) : [r];
+    const sz = items.map(sizeOf);
+    return { items, sz, w: sz.reduce((a, b) => a + b.w, 0) + hgap * (items.length - 1), h: Math.max(...sz.map((q) => q.h)) };
+  });
+  const parts = measured.filter((m) => !m.spacer || m.h);
+  const H = parts.reduce((a, m) => a + m.h, 0) + gap * Math.max(0, parts.length - 1);
+  const W = Math.max(0, ...measured.map((m) => m.w));
+  let y = -H / 2;
+  for (const m of parts) {
+    if (!m.spacer) {
+      let x = -m.w / 2;
+      m.items.forEach((o, i) => {
+        o.setPosition(x + m.sz[i].w / 2, y + m.h / 2);
+        x += m.sz[i].w + hgap;
+        c.add(o);
+      });
+    }
+    y += m.h + gap;
+  }
+  c.setSize(W, H);
+  return c;
+}
+
+/** Lay several vstacks side by side (columns), centred. */
+export function hstack(scene, cols, gap = 40) {
+  const c = scene.add.container(0, 0);
+  const W = cols.reduce((a, k) => a + k.width, 0) + gap * (cols.length - 1);
+  const H = Math.max(...cols.map((k) => k.height));
+  let x = -W / 2;
+  for (const k of cols) {
+    k.setPosition(x + k.width / 2, 0);
+    c.add(k);
+    x += k.width + gap;
+  }
+  c.setSize(W, H);
+  return c;
+}
+
+/**
+ * A white card around `content`, centred in the scene. Scales down only if it still does
+ * not fit (margin in game px). Returns the wrapper container.
+ */
+export function card(scene, content, { pad = 36, minW = 0, margin = 16, color = 0xffffff, fit = true } = {}) {
+  const { width: SW, height: SH } = scene.scale;
+  const w = Math.max(minW, content.width + 2 * pad), h = content.height + 2 * pad;
+  const g = scene.add.graphics();
+  g.fillStyle(0x000000, 0.22);
+  g.fillRoundedRect(-w / 2 + 4, -h / 2 + 8, w, h, 26);
+  g.fillStyle(color, 1);
+  g.fillRoundedRect(-w / 2, -h / 2, w, h, 26);
+  const wrap = scene.add.container(SW / 2, SH / 2, [g, content]);
+  wrap.setSize(w, h);
+  const s = Math.min(1, (SW - 2 * margin) / w, fit ? (SH - 2 * margin) / h : 1);
+  wrap.setScale(s);
+  wrap.cardScale = s;
+  return wrap;
 }

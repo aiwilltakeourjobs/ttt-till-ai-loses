@@ -25,6 +25,8 @@ npm run build      # dist/ + release/ttt-till-ai-loses-0.1.0.zip, with the uploa
 
 **Saves.** Every field is type-checked on load and falls back to its default; a saved board in progress is replayed only if its generator version (`RUN_GEN` in `Game.js`) matches and every move is legal. Bump `RUN_GEN` whenever `levelConfig()` would build a different board.
 
+**Screens and orientation.** The canvas takes the viewport's shape (`src/layout.js`): the short side is always 720 game px and the long side follows the aspect ratio (960–1560), so a 16:9 landscape screen gets exactly 1280×720 and portrait phones get e.g. 720×1558. Resizing or rotating calls `scale.setGameSize` and emits `relayout` on `game.events`: Menu, Levels and open popups rebuild, and Game keeps its board and view while the HUD rebuilds around it. Touch targets and text are sized from the real CSS scale with `tap()` / `font()` (≥ 46 / ≥ 14 CSS px), popups use the flow helpers in `src/ui.js` (`vstack`, `hstack`, `card`), and the level picker and Style panel scroll when they don't fit. `#game` is inset by `env(safe-area-inset-*)`. **CrazyGames orientation setting: "Both"** (portrait and landscape are both supported).
+
 **Ads.** Midgame only on Next/Retry from board 5 on, never after a draw; `src/cg.js` keeps at least 3 minutes between them. Rewarded: undo and hint from board 11 on (free once per board before that) and "Skip this board" after 4 losses in a row. No reward if the ad fails; the board is locked while a rewarded ad runs.
 
 **Debug (off CrazyGames only).** In the browser console: `cgDebug.goto(41)` jumps to a board, `cgDebug.winLevel()` wins the current one, `cgDebug.state()` prints the board state.

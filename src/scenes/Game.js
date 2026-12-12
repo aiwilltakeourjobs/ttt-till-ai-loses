@@ -5,9 +5,10 @@ import {
   hasEmpty, PLAYER, AI, WILDCARD, EMPTY, ROCK, STAR, T_PLAIN, T_BOMB, T_SURGE, T_DOWN, T_UP, T_LEFT, T_RIGHT, MAX_LEVEL,
 } from '../ai/index.js';
 import {
-  CELL, layout, updateLayout, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
+  CELL, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
 } from '../config.js';
 import { getSave, persist, setStars } from '../save.js';
+import { layout, updateLayout } from '../layout.js';
 import { currentTheme, playerColor, hex } from '../theme.js';
 import { sfx, haptic, duckMusic } from '../sound.js';
 import { text } from '../ui.js';
@@ -70,7 +71,7 @@ export class GameScene extends Phaser.Scene {
     this.startTime = this.time.now;
 
     this.drawBoard();
-    updateLayout(this, cg.isMobile);
+    updateLayout(this, { big: this.n > FIXED_CAMERA_MAX });
     this.setupCamera();
     this.setupInput();
     this.fx = {
@@ -97,6 +98,9 @@ export class GameScene extends Phaser.Scene {
     this.events.on('pause', () => cg.gameplayStop());
     this.events.on('resume', () => !this.over && cg.gameplayStart());
     this.events.once('shutdown', () => this.cleanup());
+    const onRelayout = () => this.relayout();
+    this.game.events.on('relayout', onRelayout);
+    this.events.once('shutdown', () => this.game.events.off('relayout', onRelayout));
     cg.setContext({ level: this.level, board: `${this.n}x${this.n}` });
 
     // Twist intro card on the first board that has a twist the player hasn't seen.
@@ -285,12 +289,14 @@ export class GameScene extends Phaser.Scene {
 
   // ------------------------------------------------------------------ camera
 
-  setupCamera() {
-    const { width: W, height: H } = this.scale;
+  /** Camera limits for the current layout. keep: { x, y, zoom } to hold the view (relayout). */
+  setupCamera(keep = null) {
     const cam = this.cameras.main;
-    this.VCX = W / 2;
-    this.VCY = layout.top / 2 + H / 2; // centre of the area below the HUD bar
-    this.fitZoom = Math.min((W - 40) / (this.world + 24), (H - layout.top - 30) / (this.world + 24));
+    const v = layout.view;
+    cam.setSize(this.scale.width, this.scale.height);
+    this.VCX = v.x + v.w / 2;
+    this.VCY = v.y + v.h / 2; // centre of the board area (below the bar, above the bottom strip)
+    this.fitZoom = Math.min((v.w - 40) / (this.world + 24), (v.h - 30) / (this.world + 24));
     this.fixed = this.n <= FIXED_CAMERA_MAX;
     if (this.fixed) {
       this.minZoom = this.maxZoom = Math.min(this.fitZoom, 150 / CELL);
@@ -298,14 +304,30 @@ export class GameScene extends Phaser.Scene {
       this.setView(this.world / 2, this.world / 2);
       return;
     }
-    // default cell size: 46 game px on desktop; on touch, ~40 CSS px so a fingertip fits
-    const k = this.scale.displaySize.width / this.scale.width || 1;
-    const def = cg.isMobile ? Phaser.Math.Clamp(40 / k, 54, 84) / CELL : 46 / CELL;
+    // default cell size: ~40 CSS px (a fingertip) when the canvas is shown small, 46 game px otherwise
+    const k = layout.k;
+    const def = Phaser.Math.Clamp(40 / k, 46, 84) / CELL;
     this.defaultZoom = def;
     this.minZoom = Math.min(this.fitZoom, def);
     this.maxZoom = Math.max(MAX_CELL_PX, def * CELL * 1.5) / CELL;
-    cam.setZoom(def);
-    this.setView(this.world / 2, this.world / 2);
+    cam.setZoom(keep ? Phaser.Math.Clamp(keep.zoom, this.minZoom, this.maxZoom) : def);
+    this.setView(keep ? keep.x : this.world / 2, keep ? keep.y : this.world / 2);
+  }
+
+  /** Resize / rotation: new layout, same game. The HUD and any open overlay are rebuilt. */
+  relayout() {
+    if (!this.sys.isActive() && !this.sys.isPaused()) return;
+    this.tweens.killTweensOf(this.camTween ?? {});
+    const c = this.viewCenter();
+    const keep = { x: c.x, y: c.y, zoom: this.cameras.main.zoom };
+    updateLayout(this, { big: this.n > FIXED_CAMERA_MAX });
+    this.setupCamera(keep);
+    const sm = this.scene;
+    const hud = sm.get('Hud'), ov = sm.get('Overlay');
+    const ovOpen = sm.isActive('Overlay') || sm.isPaused('Overlay');
+    if (hud.sys.isActive() || hud.sys.isPaused()) hud.scene.restart({ level: this.level, title: this.titleMode, hint: !!hud.hintLabel });
+    if (ovOpen) ov.scene.restart({ kind: ov.kind, data: ov.data_ });
+    this.updateThreats?.();
   }
 
   screenToWorld(sx, sy) {
@@ -332,7 +354,7 @@ export class GameScene extends Phaser.Scene {
   clampView() {
     const cam = this.cameras.main, { width: W, height: H } = this.scale;
     const c = this.viewCenter();
-    const viewW = W / cam.zoom, viewH = (H - layout.top) / cam.zoom;
+    const viewW = layout.view.w / cam.zoom, viewH = layout.view.h / cam.zoom;
     const cx = viewW >= this.world ? this.world / 2 : Phaser.Math.Clamp(c.x, viewW / 2 - CELL, this.world - viewW / 2 + CELL);
     const cy = viewH >= this.world ? this.world / 2 : Phaser.Math.Clamp(c.y, viewH / 2 - CELL, this.world - viewH / 2 + CELL);
     cam.scrollX += cx - c.x;
@@ -399,12 +421,13 @@ export class GameScene extends Phaser.Scene {
     const margin = 90;
     const allIn = pts.every((p) => {
       const s = this.worldToScreen(p.x, p.y);
-      return s.x > margin && s.x < W - margin && s.y > layout.top + margin && s.y < H - margin;
+      const v = layout.view;
+      return s.x > v.x + margin && s.x < v.x + v.w - margin && s.y > v.y + margin && s.y < v.y + v.h - margin;
     });
     if (allIn) return;
     const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
     const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
-    const needZ = Math.min((W - 2 * margin) / (maxX - minX + CELL), (H - layout.top - 2 * margin) / (maxY - minY + CELL));
+    const needZ = Math.min((layout.view.w - 2 * margin) / (maxX - minX + CELL), (layout.view.h - 2 * margin) / (maxY - minY + CELL));
     this.flyTo((minX + maxX) / 2, (minY + maxY) / 2, Math.min(cam.zoom, needZ), 320);
   }
 
@@ -516,7 +539,8 @@ export class GameScene extends Phaser.Scene {
       if (!this.fixed) {
         const s = this.worldToScreen(p.x, p.y);
         const { width: W, height: H } = this.scale;
-        if (s.x < 80 || s.x > W - 80 || s.y < layout.top + 80 || s.y > H - 80) this.flyTo(p.x, p.y, undefined, 200);
+        const v = layout.view;
+        if (s.x < v.x + 80 || s.x > v.x + v.w - 80 || s.y < v.y + 80 || s.y > v.y + v.h - 80) this.flyTo(p.x, p.y, undefined, 200);
       }
     };
     const pan = (dx, dy) => {

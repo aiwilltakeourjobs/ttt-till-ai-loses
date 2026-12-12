@@ -4,7 +4,8 @@ import { MAX_LEVEL } from '../ai/index.js';
 import { FIRST_AD_LEVEL, SKIP_AFTER_LOSSES } from '../config.js';
 import { getSave, persist, markSkipped } from '../save.js';
 import { toggleSound, toggleMusic, isMuted, musicOn, isSiteMuted, sfx } from '../sound.js';
-import { blocker, button, panel, starsRow, text } from '../ui.js';
+import { blocker, button, card, hstack, starsRow, text, vstack } from '../ui.js';
+import { layout, tap, font } from '../layout.js';
 
 const TWISTS = {
   rocks: { tex: 'rock', title: 'Rocks', line: 'Nobody can play on a rock, and rocks break lines.' },
@@ -49,35 +50,70 @@ export class OverlayScene extends Phaser.Scene {
     this.game_.closeOverlay(this.kind);
   }
 
+  // ------------------------------------------------------------ layout bits
+
+  /** Width for text and buttons in a card: ~300 CSS px when there is room, never wider than the screen. */
+  contentWidth() {
+    return Math.round(Math.min(this.scale.width - 2 * (16 + 36), Math.max(520, 300 / layout.k)));
+  }
+
+  /** Does a card of this content height fit vertically? (card padding + margins) */
+  fitsTall(h) {
+    return h + 2 * 36 + 32 <= this.scale.height;
+  }
+
+  /** A settings row: label on the left, check on the right, the whole row is the tap target. */
+  toggleRow(label, get, flip, enabled, w) {
+    const h = tap(46);
+    const t = text(this, -w / 2, 0, label, font(22, 15), '#2d3142').setOrigin(0, 0.5);
+    const bs = tap(30, 26);
+    const box = this.add.image(w / 2 - bs / 2, 0, 'i_checkmark');
+    const sync = () => box.setTexture(get() ? 'i_checkmark' : 'round_grey').setDisplaySize(bs, bs).setTint(get() ? 0x23a26d : 0xffffff);
+    sync();
+    const c = this.add.container(0, 0, [t, box]);
+    c.setSize(w, h);
+    if (t.width > w - bs - 16) t.setScale((w - bs - 16) / t.width);
+    if (!enabled()) {
+      t.setAlpha(0.4);
+      box.setAlpha(0.4);
+      return c;
+    }
+    const hit = this.add.rectangle(0, 0, w, h, 0x000000, 0).setInteractive({ useHandCursor: true });
+    hit.on('pointerup', () => { flip(); sync(); sfx(this, 'click', { volume: 0.5 }); });
+    c.add(hit);
+    return c;
+  }
+
   // ---------------------------------------------------------------- pause
 
   buildPause() {
-    const { width: W, height: H } = this.scale;
-    panel(this, W / 2, H / 2, 560, 560, 0xffffff);
-    text(this, W / 2, H / 2 - 230, 'Paused', 52, '#2d3142', { fontStyle: '700' });
     const s = getSave();
-    const y0 = H / 2 - 150;
-    this.buttons.push(button(this, W / 2, y0, 'Resume', () => this.close(), { width: 360 }));
-    this.buttons.push(button(this, W / 2, y0 + 88, 'Restart board', () => this.restartBoard(), { width: 360, color: 'blue' }));
-    this.buttons.push(button(this, W / 2 - 92, y0 + 176, 'Levels', () => this.goScene('Levels'), { width: 176, color: 'grey', size: 26 }));
-    this.buttons.push(button(this, W / 2 + 92, y0 + 176, 'Menu', () => this.goScene('Menu'), { width: 176, color: 'grey', size: 26 }));
-
+    const CW = this.contentWidth();
+    const bw = Math.min(CW, Math.max(360, Math.round(240 / layout.k)));
+    const title = text(this, 0, 0, 'Paused', font(52, 22), '#2d3142', { fontStyle: '700' });
+    const resume = button(this, 0, 0, 'Resume', () => this.close(), { width: bw });
+    const restart = button(this, 0, 0, 'Restart board', () => this.restartBoard(), { width: bw, color: 'blue' });
+    const half = Math.round((bw - 16) / 2);
+    const lv = button(this, 0, 0, 'Levels', () => this.goScene('Levels'), { width: half, color: 'grey', size: 26 });
+    const mn = button(this, 0, 0, 'Menu', () => this.goScene('Menu'), { width: half, color: 'grey', size: 26 });
+    this.buttons.push(resume, restart, lv, mn);
     const toggles = [
       ['Sound', () => !isMuted(), () => toggleSound(), () => !isSiteMuted()],
       ['Music', () => musicOn(), () => toggleMusic(), () => true],
       ['Show threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); this.game_.updateThreats(); }, () => true],
       ['Tap twice to place (touch)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
-    ];
-    toggles.forEach(([label, get, flip, enabled], k) => {
-      const y = y0 + 262 + k * 46;
-      const t = text(this, W / 2 - 200, y, label, 22, '#2d3142').setOrigin(0, 0.5);
-      const box = this.add.image(W / 2 + 200, y, 'i_checkmark');
-      const sync = () => box.setTexture(get() ? 'i_checkmark' : 'round_grey').setDisplaySize(30, 30).setTint(get() ? 0x23a26d : 0xffffff);
-      sync();
-      if (!enabled()) { t.setAlpha(0.4); box.setAlpha(0.4); return; }
-      const hit = this.add.rectangle(W / 2, y, 460, 40, 0x000000, 0).setInteractive({ useHandCursor: true });
-      hit.on('pointerup', () => { flip(); sync(); sfx(this, 'click', { volume: 0.5 }); });
-    });
+    ].map(([l, g, f, e]) => this.toggleRow(l, g, f, e, bw));
+    const btnRows = [title, resume, restart, [lv, mn]];
+    let content = vstack(this, [...btnRows, 4, ...toggles], { gap: Math.round(14 / Math.max(0.6, layout.k)) });
+    if (!this.fitsTall(content.height) && !layout.portrait) {
+      // short landscape screen: buttons on the left, settings on the right
+      content.removeAll(false); // keep the pieces, re-stack them
+      content.destroy();
+      const left = vstack(this, btnRows, { gap: 16 });
+      const right = vstack(this, toggles, { gap: 6 });
+      content = hstack(this, [left, right], 48);
+    }
+    card(this, content);
     this.input.keyboard.once('keydown-ESC', () => this.close());
     this.input.keyboard.once('keydown-P', () => this.close());
   }
@@ -102,23 +138,45 @@ export class OverlayScene extends Phaser.Scene {
 
   // --------------------------------------------------------------- intro
 
+  /** One twist: icon on the left, name and description on the right. */
+  twistRow(tw, w) {
+    const is = tap(84, 52);
+    const icon = this.add.image(-w / 2 + is / 2, 0, tw.tex).setDisplaySize(is, is);
+    this.tweens.add({ targets: icon, scale: icon.scale * 1.12, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    const tx = -w / 2 + is + 20, tw2 = w - is - 20;
+    const t = text(this, tx, 0, tw.title, font(30, 18), '#2d3142', { fontStyle: '700' }).setOrigin(0, 0.5);
+    const d = text(this, tx, 0, tw.line, font(20, 15), '#4a5068', { wordWrap: { width: tw2 }, align: 'left' }).setOrigin(0, 0);
+    const bh = t.height + 4 + d.height;
+    t.y = -bh / 2 + t.height / 2;
+    d.y = -bh / 2 + t.height + 4;
+    const c = this.add.container(0, 0, [icon, t, d]);
+    c.setSize(w, Math.max(is, bh));
+    return c;
+  }
+
   buildIntro() {
-    const { width: W, height: H } = this.scale;
     const list = this.data_.twists.map((k) => TWISTS[k]).filter(Boolean);
-    const h = 170 + list.length * 120;
-    panel(this, W / 2, H / 2, 640, h, 0xffffff);
     sfx(this, 'twist', { volume: 0.8 });
-    text(this, W / 2, H / 2 - h / 2 + 50, list.length > 1 ? 'Twists on this board' : 'New twist!', 40, '#2d3142', { fontStyle: '700' });
-    list.forEach((tw, k) => {
-      const y = H / 2 - h / 2 + 140 + k * 120;
-      const icon = this.add.image(W / 2 - 230, y, tw.tex).setDisplaySize(84, 84);
-      this.tweens.add({ targets: icon, scale: icon.scale * 1.12, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
-      text(this, W / 2 - 160, y - 24, tw.title, 30, '#2d3142', { fontStyle: '700' }).setOrigin(0, 0.5);
-      // top-anchored under the title, so a longer description grows downwards instead of overlapping it
-      text(this, W / 2 - 160, y - 4, tw.line, 20, '#4a5068', { wordWrap: { width: 440 }, align: 'left' }).setOrigin(0, 0);
-    });
     const go = () => this.close();
-    this.buttons.push(button(this, W / 2, H / 2 + h / 2 - 50, 'Got it!', go, { width: 260 }));
+    const CW = this.contentWidth();
+    const head = () => text(this, 0, 0, list.length > 1 ? 'Twists on this board' : 'New twist!', font(40, 20), '#2d3142', { fontStyle: '700' });
+    const ok = () => {
+      const b = button(this, 0, 0, 'Got it!', go, { width: 260 });
+      this.buttons.push(b);
+      return b;
+    };
+    let content = vstack(this, [head(), ...list.map((tw) => this.twistRow(tw, CW)), ok()], { gap: 22 });
+    if (!this.fitsTall(content.height) && !layout.portrait && list.length > 1) {
+      // short landscape screen with several twists: two columns of twists
+      content.destroy();
+      this.buttons.length = 0;
+      const cw2 = Math.min(CW, Math.round((this.scale.width - 2 * (16 + 36) - 40) / 2));
+      const rows = list.map((tw) => this.twistRow(tw, cw2));
+      const half = Math.ceil(rows.length / 2);
+      const cols = hstack(this, [vstack(this, rows.slice(0, half), { gap: 18 }), vstack(this, rows.slice(half), { gap: 18 })], 40);
+      content = vstack(this, [head(), cols, ok()], { gap: 20 });
+    }
+    card(this, content);
     this.input.keyboard.once('keydown-ENTER', go);
     this.input.keyboard.once('keydown-SPACE', go);
   }
@@ -126,50 +184,66 @@ export class OverlayScene extends Phaser.Scene {
   // -------------------------------------------------------------- result
 
   buildResult() {
-    const { width: W, height: H } = this.scale;
     const r = this.data_;
     const s = getSave();
     const won = r.end === 'win';
     const lastLevel = r.level >= MAX_LEVEL;
-    panel(this, W / 2, H / 2, 600, 430, 0xffffff);
+    const CW = this.contentWidth();
+    const bw = Math.min(CW, Math.max(360, Math.round(240 / layout.k)));
     const title = won
       ? lastLevel ? 'You conquered 100×100!' : `${r.size}×${r.size} conquered!`
       : r.end === 'lose' ? (r.who === 3 ? 'The Wildcard got there first' : 'The AI got there first') : r.why === 'cap' ? 'Stalemate! Out of moves' : 'Draw! The board is full';
-    text(this, W / 2, H / 2 - 160, title, won ? 46 : 38, won ? '#23a26d' : r.end === 'lose' ? '#e2434b' : '#4a5068', { fontStyle: '700' });
-
+    const head = text(this, 0, 0, title, font(won ? 46 : 38, 20), won ? '#23a26d' : r.end === 'lose' ? '#e2434b' : '#4a5068',
+      { fontStyle: '700', wordWrap: { width: CW } });
+    const info = [];
+    const actions = [];
     if (won) {
-      const stars = starsRow(this, W / 2, H / 2 - 82, r.stars, 64, 14);
+      if (r.boss) {
+        const cs = tap(90, 50);
+        const crown = this.add.image(0, 0, 'i_crown').setTint(0xffd23f).setDisplaySize(cs, cs);
+        crown.setSize(cs, cs);
+        info.push(crown);
+        this.time.delayedCall(30, () => this.tweens.add({ targets: crown, y: crown.y - 24, duration: 300, yoyo: true, ease: 'Quad.out' }));
+      }
+      const ss = tap(64, 36);
+      const stars = starsRow(this, 0, 0, r.stars, ss, Math.round(ss * 0.22));
+      const row = this.add.container(0, 0, stars);
+      row.setSize(ss * 3 + ss * 0.44, ss);
       stars.forEach((st, k) => {
         const sc = st.scale;
         st.setScale(0);
         this.tweens.add({ targets: st, scale: sc, duration: 260, delay: 250 + k * 220, ease: 'Back.out', onStart: () => k < r.stars && sfx(this, 'star', { volume: 0.6, rate: 1 + k * 0.12 }) });
       });
+      info.push(head, row);
       const line = r.newBest ? `New biggest board: ${r.size}×${r.size}` : `Biggest board conquered: ${s.best + 1}×${s.best + 1}`;
-      text(this, W / 2, H / 2 - 20, line, 24, '#4a5068');
-      if (r.boss) {
-        const crown = this.add.image(W / 2, H / 2 - 260, 'i_crown').setTint(0xffd23f).setDisplaySize(90, 90);
-        crown.y -= 120;
-        this.tweens.add({ targets: crown, y: H / 2 - 245, duration: 500, ease: 'Bounce.out' });
-      }
-      if (lastLevel) {
-        this.buttons.push(button(this, W / 2, H / 2 + 70, 'Play it again', () => this.go(r.level, false), { width: 360 }));
-      } else {
-        this.buttons.push(button(this, W / 2, H / 2 + 70, `Next: ${r.size + 1}×${r.size + 1}`, () => this.go(r.level + 1, true), { width: 360, icon: 'i_next' }));
-      }
+      info.push(text(this, 0, 0, line, font(24, 15), '#4a5068', { wordWrap: { width: CW } }));
+      actions.push(lastLevel
+        ? button(this, 0, 0, 'Play it again', () => this.go(r.level, false), { width: bw })
+        : button(this, 0, 0, `Next: ${r.size + 1}×${r.size + 1}`, () => this.go(r.level + 1, true), { width: bw, icon: 'i_next' }));
     } else {
       const tip = r.end === 'lose'
         ? r.losses >= 2 ? 'Tip: the hint button shows a strong move.' : 'Watch for its open lines and block early.'
         : 'No ad, no penalty. Give it another go!';
-      text(this, W / 2, H / 2 - 80, tip, 24, '#4a5068', { wordWrap: { width: 520 } });
-      this.buttons.push(button(this, W / 2, H / 2 - 4, 'Try again', () => this.go(r.level, false, r.end === 'draw'), { width: 360, color: r.end === 'lose' ? 'green' : 'blue' }));
+      info.push(head, text(this, 0, 0, tip, font(24, 15), '#4a5068', { wordWrap: { width: CW } }));
+      actions.push(button(this, 0, 0, 'Try again', () => this.go(r.level, false, r.end === 'draw'), { width: bw, color: r.end === 'lose' ? 'green' : 'blue' }));
       if (r.end === 'lose' && r.losses >= SKIP_AFTER_LOSSES && cg.adsAvailable && r.level < MAX_LEVEL) {
-        this.skipBtn = button(this, W / 2, H / 2 + 78, '▶ Skip this board', () => this.skip(), { width: 360, color: 'yellow', size: 26 });
-        this.buttons.push(this.skipBtn);
+        this.skipBtn = button(this, 0, 0, '▶ Skip this board', () => this.skip(), { width: bw, color: 'yellow', size: 26 });
+        actions.push(this.skipBtn);
       }
     }
-    this.buttons.push(button(this, W / 2 - 100, H / 2 + 165, 'Levels', () => this.goScene('Levels'), { width: 180, height: 60, color: 'grey', size: 24 }));
-    this.buttons.push(button(this, W / 2 + 100, H / 2 + 165, 'Menu', () => this.goScene('Menu'), { width: 180, height: 60, color: 'grey', size: 24 }));
-    this.msg = text(this, W / 2, H / 2 + 240, '', 20, '#ffffff');
+    const half = Math.round((bw - 16) / 2);
+    const lv = button(this, 0, 0, 'Levels', () => this.goScene('Levels'), { width: half, height: 60, color: 'grey', size: 24 });
+    const mn = button(this, 0, 0, 'Menu', () => this.goScene('Menu'), { width: half, height: 60, color: 'grey', size: 24 });
+    this.buttons.push(...actions, lv, mn);
+    this.msg = text(this, 0, 0, ' ', font(20, 14), '#c0392b', { wordWrap: { width: CW } });
+    const actionRows = [...actions, [lv, mn], this.msg];
+    let content = vstack(this, [...info, 6, ...actionRows], { gap: 16 });
+    if (!this.fitsTall(content.height) && !layout.portrait) {
+      content.removeAll(false);
+      content.destroy();
+      content = hstack(this, [vstack(this, info, { gap: 14 }), vstack(this, actionRows, { gap: 14 })], 48);
+    }
+    card(this, content);
     this.input.keyboard.on('keydown-ENTER', () => {
       if (won) this.go(lastLevel ? r.level : r.level + 1, !lastLevel);
       else this.go(r.level, false, r.end === 'draw');

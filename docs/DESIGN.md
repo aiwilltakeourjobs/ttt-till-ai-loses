@@ -279,6 +279,12 @@ Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and
 - Phone sideways (short landscape) with a board of 9×9 or more, or wherever the side panels don't fit: the You/AI panels collapse into a score in the top bar. If the bar is too tight for that score, it goes rather than squeezing the goal line. Pause puts the buttons and opponent on the left and the switches on the right.
 - One settings list (`settingsRows` in `ui.js`) for the menu's Settings and Pause: Sound, Music (off and greyed when the site has muted the game), Vibration, the two threat switches and Tap twice. "Show my winning moves" defaults to auto: on for boards 1–2 and on Easy, off otherwise. Switching it yourself makes it a fixed on or off (save v3).
 
+- Opponent changes follow one rule in the menu and in Pause: they apply from the next board you start, and both say so. A board in progress (Continue) keeps the opponent it started with.
+- After two draws in a row on a board (Medium or Hard), the draw card offers "Try again on Easy".
+- Bomb smoke is a half-second puff, and the scorch on the cell fades within ~1.5 s.
+- The winning line is one solid capsule under the pieces, the same shape for both sides (green for you, red for the AI), with no per-cell discs (a 2×2 line read as a "spool").
+- The AI's turn ends when its piece has landed (drop or slide, then pop). "Your turn" never shows, and taps never count, while its mark is still moving.
+
 ### 8.3 Look and settings (tester round 1, polish)
 - Sound button: a drawn speaker, with a red cross when muted (by you or by the site). It is never greyed out; when the site has muted the game, a tap says so.
 - Menu: a Settings gear (Sound, Music, Vibration, the two threat settings, Tap twice), all as real ON/OFF switches, the same switches as in Pause.

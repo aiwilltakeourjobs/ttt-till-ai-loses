@@ -9,7 +9,7 @@ import {
 } from '../config.js';
 import { getSave, persist, setStars, setHardWin, myThreatsOn } from '../save.js';
 import { layout, updateLayout } from '../layout.js';
-import { currentTheme, playerColor, hex } from '../theme.js';
+import { currentTheme, playerColor, hex, lighten } from '../theme.js';
 import { sfx, haptic, duckMusic } from '../sound.js';
 import { text } from '../ui.js';
 
@@ -90,7 +90,8 @@ export class GameScene extends Phaser.Scene {
     this.fx = {
       splat: this.add.particles(0, 0, 'fx_dot', { lifespan: 420, speed: { min: 60, max: 180 }, scale: { start: 0.22, end: 0 }, alpha: { start: 0.9, end: 0 }, emitting: false }).setDepth(D.fx),
       sparkle: this.add.particles(0, 0, 'fx_sparkle', { lifespan: 700, speed: { min: 40, max: 160 }, scale: { start: 0.5, end: 0 }, rotate: { min: 0, max: 180 }, emitting: false, blendMode: 'ADD' }).setDepth(D.fx),
-      smoke: this.add.particles(0, 0, 'fx_smoke', { lifespan: 900, speed: { min: 20, max: 90 }, scale: { start: 0.6, end: 1.4 }, alpha: { start: 0.55, end: 0 }, tint: 0x555566, emitting: false }).setDepth(D.fx),
+      // a short puff: gone in half a second, so it never hides the board after a blast
+      smoke: this.add.particles(0, 0, 'fx_smoke', { lifespan: 480, speed: { min: 30, max: 110 }, scale: { start: 0.5, end: 1.05 }, alpha: { start: 0.42, end: 0 }, tint: 0x555566, emitting: false }).setDepth(D.fx),
       confetti: this.add.particles(0, 0, 'fx_dot', { lifespan: 1600, speedY: { min: -520, max: -220 }, speedX: { min: -260, max: 260 }, gravityY: 600, scale: { start: 0.18, end: 0.1 }, tint: [0x3ddc97, 0xffc83d, 0xff5f7e, 0x4fc3f7, 0xc792ea], emitting: false }).setDepth(D.fx),
     };
 
@@ -699,7 +700,7 @@ export class GameScene extends Phaser.Scene {
     // "auto": only on big pannable boards when the cells are small on screen (fixed boards never ask)
     const needAim = p.wasTouch && (aimMode === 'always' || (aimMode === 'auto' && !this.fixed && this.cellPx() < AIM_CONFIRM_PX));
     if (needAim && this.aim !== i) {
-      if (this.state === 'ai' || this.state === 'wild') return this.busyNote();
+      if (this.state === 'ai' || this.state === 'wild' || this.state === 'anim') return this.busyNote();
       if (this.state !== 'player' || resolveLanding(this.board, i) < 0) return;
       this.aim = i;
       const c = this.cellXY(resolveLanding(this.board, i));
@@ -721,7 +722,7 @@ export class GameScene extends Phaser.Scene {
       this.ghost.setTexture('pX').setDisplaySize(CELL, CELL).setPosition(c.x, c.y).setVisible(true);
       return;
     }
-    if (this.state === 'ai' || this.state === 'wild') return this.busyNote();
+    if (this.state === 'ai' || this.state === 'wild' || this.state === 'anim') return this.busyNote();
     if (this.state !== 'player') return;
     if (this.titleMode) this.hud?.leaveTitle?.();
     const land = resolveLanding(this.board, i);
@@ -853,7 +854,7 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: blast, scale: 1.6, alpha: 0, duration: 420, onComplete: () => blast.destroy() });
     const ring = this.add.image(c.x, c.y, 'fx_ring').setDepth(D.fx).setScale(0.2).setTint(0xffe0a0);
     this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 460, onComplete: () => ring.destroy() });
-    this.fx.smoke.explode(10, c.x, c.y);
+    this.fx.smoke.explode(7, c.x, c.y);
     for (const r of removed) {
       const img = this.pieces.get(r);
       if (!img) continue;
@@ -866,8 +867,9 @@ export class GameScene extends Phaser.Scene {
       });
     }
     if (removed.length) getSave().stats.bombs++;
-    const scorch = this.add.image(c.x, c.y, 'fx_blast').setDepth(D.grid + 0.2).setTint(0x000000).setAlpha(0.12).setDisplaySize(CELL * 1.6, CELL * 1.6);
-    scorch.isScorch = true;
+    // a brief scorch on the cell, faded out within ~1.5 s
+    const scorch = this.add.image(c.x, c.y, 'fx_blast').setDepth(D.grid + 0.2).setTint(0x000000).setAlpha(0.12).setDisplaySize(CELL * 1.3, CELL * 1.3);
+    this.tweens.add({ targets: scorch, alpha: 0, delay: 500, duration: 900, onComplete: () => scorch.destroy() });
   }
 
   surgeFx(cell, p) {
@@ -960,7 +962,12 @@ export class GameScene extends Phaser.Scene {
     });
     if (!m) return this.finish({ end: 'draw', why: 'full' });
     const u = this.doMove(who, m.index);
-    this.afterMove(who, u);
+    if (!u) return this.afterMove(who, u);
+    // the turn passes once the piece has landed (drop or slide + pop): "Your turn" never shows,
+    // and taps never count, while the AI's mark is still moving
+    this.state = 'anim';
+    const ms = 200 + Math.max(0, this.slidePath(m.index, u.land).length - 1) * 70;
+    this.aiTimer = this.time.delayedCall(ms, () => this.afterMove(who, u));
   }
 
   // --------------------------------------------------------------- threats
@@ -1168,6 +1175,11 @@ export class GameScene extends Phaser.Scene {
     if (r.end === 'win') sc.you++;
     else if (r.end === 'lose' && r.who === AI) sc.ai++;
     this.registry.set('score', sc);
+    // draws in a row on this board (this session): after two, the draw card offers Easy
+    const ds = this.registry.get('draws') ?? { level: 0, n: 0 };
+    const draws = r.end === 'draw' ? (ds.level === this.level ? ds.n : 0) + 1 : 0;
+    this.registry.set('draws', { level: this.level, n: draws });
+    result.draws = draws;
     // banner + "Tap to continue" over the board; the card comes on a tap, or by itself after a moment
     this.pendingResult = result;
     this.endKind = r.end === 'win' ? 'win' : r.end === 'lose' ? (r.who === WILDCARD ? 'wild' : 'lose') : 'draw';
@@ -1185,36 +1197,34 @@ export class GameScene extends Phaser.Scene {
     this.openOverlay('result', res);
   }
 
-  /** The winning line: a solid band drawn under the pieces (green for you, red for the AI). */
+  /**
+   * The winning line: one solid capsule under the pieces, the same shape for both sides (green for
+   * you, red for the AI). Light enough that the marks on it stay readable; no per-cell discs, so a
+   * two-cell line on 2x2 reads as a bar, not a spool.
+   */
   drawWinLine(line, color) {
     const pts = line.map((i) => this.cellXY(i)).sort((a, b) => a.x - b.x || a.y - b.y);
     const a = pts[0], b = pts[pts.length - 1];
     const g = this.add.graphics().setDepth(D.line);
     const o = { k: 0 };
     const ink = this.theme.ink;
+    const capsule = (x, y, w, c, alpha) => {
+      g.lineStyle(w, c, alpha);
+      g.lineBetween(a.x, a.y, x, y);
+      g.fillStyle(c, alpha);
+      g.fillCircle(a.x, a.y, w / 2);
+      g.fillCircle(x, y, w / 2);
+    };
     this.tweens.add({
       targets: o, k: 1, duration: 260, ease: 'Cubic.out',
       onUpdate: () => {
         g.clear();
         const x = a.x + (b.x - a.x) * o.k, y = a.y + (b.y - a.y) * o.k;
-        g.lineStyle(CELL * 0.62, ink, 0.85);
-        g.lineBetween(a.x, a.y, x, y);
-        g.fillStyle(ink, 0.85);
-        g.fillCircle(a.x, a.y, CELL * 0.31);
-        g.fillCircle(x, y, CELL * 0.31);
-        g.lineStyle(CELL * 0.46, color, 1);
-        g.lineBetween(a.x, a.y, x, y);
-        g.fillStyle(color, 1);
-        g.fillCircle(a.x, a.y, CELL * 0.23);
-        g.fillCircle(x, y, CELL * 0.23);
+        capsule(x, y, CELL * 0.8, ink, 0.55);
+        capsule(x, y, CELL * 0.68, lighten(color, 0.45), 1);
       },
     });
-    // the winning pieces sit on top of the band, each on a disc of board colour so an O stays
-    // readable on the red band and an X on the green one
     this.endLineMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; // the HUD banner keeps clear of it
-    const discs = this.add.graphics().setDepth(D.line + 0.05);
-    discs.fillStyle(this.theme.board, 1);
-    for (const q of pts) discs.fillCircle(q.x, q.y, CELL * 0.36);
     return pts;
   }
 

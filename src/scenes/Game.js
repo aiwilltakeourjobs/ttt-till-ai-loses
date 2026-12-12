@@ -15,7 +15,7 @@ import { text } from '../ui.js';
 
 const PIECE_TEX = { 1: 'pX', 2: 'pO', 3: 'pW' };
 // Bump when levelConfig() would build a different board for the same level: old saved runs are then dropped.
-const RUN_GEN = 4; // 4: board 3's rock layouts, per-attempt mirror / rotated boards
+export const RUN_GEN = 4; // 4: board 3's rock layouts, per-attempt mirror / rotated boards
 const ARROW_ANGLE = { [T_DOWN]: 90, [T_UP]: -90, [T_LEFT]: 180, [T_RIGHT]: 0 };
 const ARROW_STEP = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
 const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, line: 4.5, piece: 5, mark: 6, ghost: 7, fx: 8 };

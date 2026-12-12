@@ -3,3 +3,6 @@ dist/
 release/
 *.zip
 .DS_Store
+
+# preview-video frame dumps (src/capture/Director.js)
+videos/frames/

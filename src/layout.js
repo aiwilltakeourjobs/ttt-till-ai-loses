@@ -50,7 +50,7 @@ export function updateLayout(scene, { big = false } = {}) {
   layout.H = H;
   layout.k = k;
   layout.portrait = H > W;
-  layout.ui = Math.min(1.9, Math.max(1, 46 / (54 * k)));
+  layout.ui = Math.min(1.9, Math.max(1, 46 / (54 * k), layout.uiMin || 0));
   // touch tablets (short side >= 700 CSS px): a bigger HUD, so the buttons don't look lost next to the board
   if (layout.touch && Math.min(W, H) * k >= 700) layout.ui = Math.max(layout.ui, 1.25);
   const u = layout.ui, B = Math.round(54 * u);

@@ -1,11 +1,15 @@
 import Phaser from 'phaser';
 import cg from '@cg';
-import { BANDS, MAX_LEVEL, sizeFor, isBoss } from '../ai/index.js';
+import { BANDS, MAX_LEVEL, sizeFor, isBoss, twistsFor } from '../ai/index.js';
 import { getSave, starsFor, isSkipped, maxOpenLevel, totalStars, wonOnHard } from '../save.js';
 import { currentTheme, hex, lighten } from '../theme.js';
 import { iconButton, text, hardBadge } from '../ui.js';
 import { sfx } from '../sound.js';
 import { layout, updateLayout, tap, font } from '../layout.js';
+
+// Twist icons on tiles whose twists are not their row's own (boards 3-9, the Remix rows from 80),
+// so the map shows exactly what each board holds.
+const TWIST_ICON = { rocks: 'rock', bombs: 'bomb', slides: 'arrow', surge: 'surge', fading: 'crack', stars: 'star', wildcard: 'pW' };
 
 // Levels: all 99 boards, ten per band. Wide screens put the band name beside its row;
 // narrow ones put it above, with 5 boards per row. Tiles stay finger-sized, so on small
@@ -133,6 +137,15 @@ export class LevelsScene extends Phaser.Scene {
     // the boss crown pokes out of the top-left corner, clear of the "100×100" label
     if (boss) c.add(this.add.image(-w / 2 + ic * 0.45, -h / 2 - ic * 0.08, 'i_crown').setDisplaySize(ic * 1.1, ic * 1.1).setTint(unlocked ? 0xb8860b : 0x8a94ad));
     if (unlocked && wonOnHard(level)) c.add(hardBadge(this, w / 2 - ic * 0.45, -h / 2 - ic * 0.08, Math.round(ic * 1.2)));
+    if (level < 10 || level >= 80) {
+      // up to three small icons stacked on the right edge, clear of the label and the stars
+      const icons = twistsFor(level).map((k) => TWIST_ICON[k]).filter(Boolean);
+      const is = Math.round(Math.min(h * 0.34, w * 0.16));
+      icons.forEach((key, k) => {
+        const yy = icons.length === 1 ? h * 0.22 : (k - (icons.length - 1) / 2) * is * 1.1;
+        c.add(this.add.image(w / 2 - is * 0.75, yy, key).setDisplaySize(is, is).setAlpha(unlocked ? 1 : 0.55));
+      });
+    }
     if (current) this.tweens.add({ targets: c, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     if (!unlocked) return;
     const hit = this.add.zone(x, y, w, h).setInteractive({ useHandCursor: true });

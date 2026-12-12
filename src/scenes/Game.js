@@ -7,7 +7,7 @@ import {
 import {
   CELL, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
 } from '../config.js';
-import { getSave, persist, setStars, setHardWin } from '../save.js';
+import { getSave, persist, setStars, setHardWin, myThreatsOn } from '../save.js';
 import { layout, updateLayout } from '../layout.js';
 import { currentTheme, playerColor, hex } from '../theme.js';
 import { sfx, haptic, duckMusic } from '../sound.js';
@@ -15,7 +15,7 @@ import { text } from '../ui.js';
 
 const PIECE_TEX = { 1: 'pX', 2: 'pO', 3: 'pW' };
 // Bump when levelConfig() would build a different board for the same level: old saved runs are then dropped.
-const RUN_GEN = 3;
+const RUN_GEN = 4; // 4: board 3's rock layouts, per-attempt mirror / rotated boards
 const ARROW_ANGLE = { [T_DOWN]: 90, [T_UP]: -90, [T_LEFT]: 180, [T_RIGHT]: 0 };
 const ARROW_STEP = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
 const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, line: 4.5, piece: 5, mark: 6, ghost: 7, fx: 8 };
@@ -39,10 +39,14 @@ export class GameScene extends Phaser.Scene {
 
   create() {
     const s = getSave();
+    this.restarting = false;
     this.adPending = false;
     this.runToken = (this.runToken | 0) + 1; // changes on every (re)start; stale ad callbacks check it
     this.theme = currentTheme();
-    this.cfg = levelConfig(this.level, 1);
+    // each attempt plays a mirror / rotated copy of the board (just as fair, but not the same picture);
+    // a resumed board keeps the copy it was started on
+    this.seed = this.resume && s.run.seed ? s.run.seed : this.attemptHere + 1;
+    this.cfg = levelConfig(this.level, this.seed);
     this.board = this.cfg.board;
     this.rules = this.cfg.rules;
     this.n = this.cfg.size;
@@ -341,6 +345,9 @@ export class GameScene extends Phaser.Scene {
   /** Resize / rotation: new layout, same game. The HUD and any open overlay are rebuilt. */
   relayout() {
     if (!this.sys.isActive() && !this.sys.isPaused()) return;
+    // the board is being replaced (Next / Try again / Levels): never rebuild the old HUD or card,
+    // or a resize during the hand-over brings the finished board's card back over the new one
+    if (this.restarting) return;
     this.tweens.killTweensOf(this.camTween ?? {});
     const c = this.viewCenter();
     const keep = { x: c.x, y: c.y, zoom: this.cameras.main.zoom };
@@ -350,8 +357,56 @@ export class GameScene extends Phaser.Scene {
     const hud = sm.get('Hud'), ov = sm.get('Overlay');
     const ovOpen = sm.isActive('Overlay') || sm.isPaused('Overlay');
     if (hud.sys.isActive() || hud.sys.isPaused()) hud.scene.restart({ level: this.level, title: this.titleMode, hint: !!hud.hintLabel });
-    if (ovOpen) ov.scene.restart({ kind: ov.kind, data: ov.data_ });
+    if (ovOpen && !ov.leaving) ov.scene.restart({ kind: ov.kind, data: ov.data_ });
     this.updateThreats?.();
+  }
+
+  /**
+   * Fixed boards: fit the board and its frame between screen rows y0 and y1 (tweened over ms).
+   * Used to make room for the round-end banner and the title-screen labels, so neither sits on a cell.
+   */
+  fitBoardBetween(y0, y1, ms = 0) {
+    if (!this.fixed) return;
+    const v = layout.view, c = this.world / 2, cam = this.cameras.main;
+    // measure the board (frame included) as drawn now, then scale it to the space
+    const top = this.worldToScreen(0, -12), bot = this.worldToScreen(this.world + 12, this.world + 12);
+    const hs = bot.y - top.y, ws = bot.x - top.x;
+    const z = Math.max(0.05, cam.zoom * Math.min((y1 - y0) / hs, (v.w - 40) / ws));
+    const zMax = Math.min(this.fitZoom, 210 / CELL); // never bigger than the normal fit
+    const from = { z: cam.zoom, y: this.VCY }, to = { z: Math.min(z, zMax), y: (y0 + y1) / 2 };
+    const apply = (k) => {
+      this.minZoom = this.maxZoom = from.z + (to.z - from.z) * k;
+      cam.setZoom(this.minZoom);
+      this.VCY = from.y + (to.y - from.y) * k;
+      this.setView(c, c);
+    };
+    this.tweens.killTweensOf(this.fitTween ?? {});
+    if (!ms) return apply(1);
+    const o = { k: 0 };
+    this.fitTween = o;
+    this.tweens.add({ targets: o, k: 1, duration: ms, ease: 'Cubic.out', onUpdate: () => apply(o.k) });
+  }
+
+  /** The normal fixed-board fit (the whole board area). */
+  restoreBoard(ms = 0) {
+    const v = layout.view;
+    this.fitBoardBetween(v.y + 15, v.y + v.h - 15, ms);
+  }
+
+  /**
+   * Centre row for a round-end banner of height bh, off the board: in the free space above or below
+   * a fixed board, or else the board steps back to make room. null on pannable boards (the HUD then
+   * keeps the banner on the side away from the winning line).
+   */
+  bannerSlot(bh) {
+    if (!this.fixed) return null;
+    const v = layout.view, m = Math.round(14 * layout.ui);
+    const top = this.worldToScreen(0, -12).y, bot = this.worldToScreen(0, this.world + 12).y;
+    const above = top - v.y, below = v.y + v.h - bot;
+    if (below >= bh + 2 * m) return bot + below / 2;
+    if (above >= bh + 2 * m) return v.y + above / 2;
+    this.fitBoardBetween(v.y + m, v.y + v.h - bh - 2 * m, 320);
+    return v.y + v.h - m - bh / 2;
   }
 
   screenToWorld(sx, sy) {
@@ -606,7 +661,11 @@ export class GameScene extends Phaser.Scene {
   /** True when the pointer is on a HUD button, the bar, the minimap or a threat arrow. */
   overHud(p) {
     const h = this.hud;
-    return !!(h && h.sys.isActive() && h.input.hitTestPointer(p).length);
+    if (!h || !h.sys.isActive()) return false;
+    // only what is actually showing: on the title screen the bar (and its buttons) is hidden,
+    // and a hidden button must never eat the first tap on the board
+    const shown = (o) => { for (let q = o; q; q = q.parentContainer) if (!q.visible || q.alpha === 0) return false; return true; };
+    return h.input.hitTestPointer(p).some(shown);
   }
 
   updateGhost(p) {
@@ -915,7 +974,7 @@ export class GameScene extends Phaser.Scene {
     const b = this.board, n = this.n;
     const seen = new Set();
     const out = [];
-    const mine = getSave().settings.myThreats;
+    const mine = myThreatsOn(this.level, this.mode);
     for (const p of this.order) {
       if (p === PLAYER && !mine) continue;
       for (let i = 0; i < b.cells.length; i++) {
@@ -1009,7 +1068,7 @@ export class GameScene extends Phaser.Scene {
   saveRun() {
     const s = getSave();
     if (this.over) return;
-    s.run = { level: this.level, gen: RUN_GEN, seed: 1, mode: this.mode, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
+    s.run = { level: this.level, gen: RUN_GEN, seed: this.seed, mode: this.mode, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
     persist();
   }
 
@@ -1222,6 +1281,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   restartAt(level, extra = {}) {
+    this.restarting = true;
     this.scene.stop('Hud');
     this.scene.stop('Overlay');
     this.scene.restart({ level, ...extra });

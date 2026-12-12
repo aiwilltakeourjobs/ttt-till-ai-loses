@@ -31,6 +31,12 @@ export class HudScene extends Phaser.Scene {
   create() {
     this.game_ = this.scene.get('Game');
     const g = this.game_;
+    // a rebuild queued by a resize can land after the board has closed: nothing to show then
+    const st = g?.sys.settings.status; // 4 creating .. 7 sleeping: the board scene is there
+    if (!g || st < 4 || st > 7 || !g.cameras?.main || g.restarting) {
+      this.scene.stop();
+      return;
+    }
     const { width: W, height: H } = this.scale;
     const t = currentTheme();
     this.theme = t;
@@ -57,7 +63,9 @@ export class HudScene extends Phaser.Scene {
     const cfg = g.cfg;
     const tx = pad * 2 + B;
     this.title = text(this, tx, r1 - 14 * u, `${cfg.size}×${cfg.size}`, Math.round(30 * u), '#ffffff', { fontStyle: '700' }).setOrigin(0, 0.5);
-    const band = cfg.band === 'Classic' ? '' : cfg.band;
+    // boards 1-9 have no band twist of their own: name the rocks / bombs they do have instead
+    const TW = { rocks: 'Rocks', bombs: 'Bombs' };
+    const band = cfg.level < 10 ? cfg.twists.map((k) => TW[k]).filter(Boolean).join(' & ') : cfg.band;
     const sub = portrait
       ? (cfg.boss ? 'Boss board' : `Board ${cfg.level}`)
       : (cfg.boss ? 'Boss board · AI goes first' : band ? `Board ${cfg.level} · ${band}` : `Board ${cfg.level}`);
@@ -68,6 +76,17 @@ export class HudScene extends Phaser.Scene {
     if (wide > room) for (const tt of [this.title, this.sub]) tt.setScale(room / wide);
     if (cfg.boss) this.bar.add(this.add.image(this.title.x + this.title.displayWidth + 18 * u, this.title.y, 'i_crown').setDisplaySize(28 * u, 28 * u).setTint(0xffd23f));
     this.bar.add([this.title, this.sub]);
+
+    // phone sideways with a bigger board (or no room beside the board): no You / AI side panels,
+    // the session score sits in the bar instead
+    const shortScreen = !portrait && layout.H * layout.k < 500;
+    const withSides = !portrait && g.fixed && !this.titleMode && !(shortScreen && cfg.size >= 9) && this.sidesFit();
+    this.scoreChip = null;
+    if (!portrait && !this.titleMode && !withSides) {
+      this.scoreChip = text(this, 0, T / 2, 'You 00 – 00 AI', Math.round(20 * u), '#ffd23f', { fontStyle: '700' });
+      this.scoreChip.x = bx(2) - B / 2 - 16 - this.scoreChip.width / 2;
+      this.bar.add(this.scoreChip);
+    }
 
     // goal and whose turn it is
     let goalLine = `Get ${cfg.winLength} in a row`;
@@ -80,7 +99,7 @@ export class HudScene extends Phaser.Scene {
       gy2 = B + 22 * u + 50 * u;
     } else {
       const leftEnd = tx + Math.max(this.title.displayWidth, this.sub.displayWidth) + 16;
-      const rightStart = bx(2) - B / 2 - 16;
+      const rightStart = bx(2) - B / 2 - 16 - (this.scoreChip ? this.scoreChip.width + 20 : 0);
       gx = Math.max(W / 2, (leftEnd + rightStart) / 2);
       gy1 = T / 2 - 13 * u;
       gy2 = T / 2 + 15 * u;
@@ -90,6 +109,22 @@ export class HudScene extends Phaser.Scene {
     this.goal = text(this, gx, gy1, goalLine, Math.round(22 * u), '#ffffff', { fontStyle: '700' });
     this.turnText = text(this, gx, gy2, '', Math.round(19 * u), '#ffffff', { fontStyle: '600' });
     this.fitGoal();
+    if (this.scoreChip && !portrait) {
+      // a narrow bar: the goal line comes first, the score chip goes if they can't both fit
+      const gw = Math.max(this.goal.width, this.turnText.setText('AI is thinking...').width);
+      this.turnText.setText('');
+      const chipLeft = this.scoreChip.x - this.scoreChip.width / 2 - 12;
+      if (this.goal.scaleX < 1 || this.goalX + gw / 2 > chipLeft) {
+        this.scoreChip.destroy();
+        this.scoreChip = null;
+        const leftEnd = tx + Math.max(this.title.displayWidth, this.sub.displayWidth) + 16;
+        const rightStart = bx(2) - B / 2 - 16;
+        this.goalRoom = rightStart - leftEnd;
+        this.goalX = Math.max(W / 2, (leftEnd + rightStart) / 2);
+        this.goal.x = this.turnText.x = this.goalX;
+        this.fitGoal();
+      }
+    }
     this.bar.add([this.goal, this.turnText]);
 
     // right side: hint, undo, sound
@@ -134,7 +169,7 @@ export class HudScene extends Phaser.Scene {
 
     // wide landscape screens with a fixed board: turn and score on the free sides
     this.sides = null;
-    if (!portrait && g.fixed && !this.titleMode) this.buildSides();
+    if (withSides) this.buildSides();
 
     // off-screen threat arrows
     this.arrowGfx = this.add.graphics();
@@ -152,6 +187,13 @@ export class HudScene extends Phaser.Scene {
     if (g.over && g.pendingResult) this.endBanner(g.endKind);
     // input reaches every scene (see Game.setupInput): never take taps from under an open overlay
     if (this.scene.isActive('Overlay')) this.scene.pause();
+  }
+
+  /** Is there room for the side panels beside a fixed board? */
+  sidesFit() {
+    const v = layout.view, u = layout.ui;
+    const space = this.game_.worldToScreen(-12, 0).x - v.x;
+    return Math.min(space - 36 * u, 300 * u) >= 170 * u;
   }
 
   /** "You" on the left, the AI on the right: whose turn it is, and this session's score. */
@@ -250,6 +292,10 @@ export class HudScene extends Phaser.Scene {
     this.logo.y = -30;
     this.tweens.add({ targets: this.logo, y: 0, duration: 500, ease: 'Back.out' });
     this.tagline = text(this, W / 2, H - Math.round(70 * layout.ui), '2×2 → 100×100', font(28, 16), '#c9d2e3', { fontStyle: '600' });
+    // the board sits between the logo and the labels under it ("Tap a square", the tagline), never under them
+    const m = Math.round(12 * layout.ui);
+    const labelsTop = H - Math.round(118 * layout.ui) - font(34, 20) * 0.75 - m;
+    this.game_.fitBoardBetween(Math.round(204 * ls) + m, labelsTop);
   }
 
   showTitleHint() {
@@ -266,6 +312,7 @@ export class HudScene extends Phaser.Scene {
     this.tweens.add({ targets: this.logo, y: -260, alpha: 0, duration: 450, ease: 'Back.in', onComplete: () => this.logo.destroy() });
     for (const t of [this.hintLabel, this.tagline]) if (t) this.tweens.add({ targets: t, alpha: 0, duration: 300, onComplete: () => t.destroy() });
     this.hintLabel = null;
+    this.game_.restoreBoard(450);
     this.bar.setVisible(true).setAlpha(0);
     this.swallow.setInteractive();
     this.tweens.add({ targets: this.bar, alpha: 1, duration: 400, delay: 250 });
@@ -287,6 +334,10 @@ export class HudScene extends Phaser.Scene {
       this.turnText.setText(WHO[who] + extra).setColor(hex(lighten(playerColor(this.theme, who), 0.55)));
       this.fitGoal();
       if (who !== PLAYER) this.animateDots(WHO[who]);
+    }
+    if (this.scoreChip) {
+      const sc = this.registry.get('score') ?? { you: 0, ai: 0 };
+      this.scoreChip.setText(`You ${sc.you} – ${sc.ai} AI`);
     }
     if (this.sides) {
       const sc = this.registry.get('score') ?? { you: 0, ai: 0 };
@@ -355,9 +406,12 @@ export class HudScene extends Phaser.Scene {
     title.y = -bh / 2 + 12 * u + title.height / 2;
     sub.y = title.y + title.height / 2 + 4 * u + sub.height / 2;
     const bg = this.add.graphics();
-    // never over the winning line: at the top or bottom of the board area, away from it
+    // never on the board: in free space above / below it (the board steps back if there is none);
+    // on pannable boards, at the top or bottom of the view, away from the winning line
+    const slot = this.game_.bannerSlot?.(bh);
     const mid = this.game_.endLineMid;
-    if (mid) {
+    if (slot != null) c.y = slot;
+    else if (mid) {
       const sy = this.game_.worldToScreen(mid.x, mid.y).y;
       const room = 18 * u + bh / 2;
       c.y = sy < v.y + v.h / 2 ? v.y + v.h - room : v.y + room;

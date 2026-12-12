@@ -21,7 +21,12 @@ export function getSave() {
 /** For tests: run a raw value through the same checks getSave() uses. */
 export const sanitizeSave = (raw) => sanitize(raw && typeof raw === 'object' ? raw : fresh());
 
+let frozen = false;
+/** Dev-only capture modes: play with the save in memory and never write it back. */
+export const freezeSave = () => (frozen = true);
+
 export function persist() {
+  if (frozen) return;
   cg.save(SAVE_KEY, data);
 }
 

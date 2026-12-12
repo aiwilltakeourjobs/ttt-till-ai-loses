@@ -37,12 +37,20 @@ async function boot() {
     const r = host.getBoundingClientRect();
     return sizeFor(r.width || window.innerWidth, r.height || window.innerHeight);
   };
-  // Dev-only cover capture: /?capture=cover&concept=a&w=1920&h=1080&name=cover-a-landscape
-  // import.meta.env.DEV is false in `npm run build`, so the cover scene is not in the upload.
+  // Dev-only capture modes. import.meta.env.DEV is false in `npm run build`, so neither the
+  // cover scene nor the video director is in the upload.
+  //   cover: /?capture=cover&concept=a&w=1920&h=1080&name=cover-a-landscape
+  //   video: /?capture=video&concept=b&w=1920&h=1080&set=landscape  (frames -> videos/frames/<set>/)
   const q = new URLSearchParams(location.search);
-  const capture = import.meta.env.DEV && cg.env !== 'crazygames' && q.get('capture') === 'cover';
+  const mode = import.meta.env.DEV && cg.env !== 'crazygames' ? q.get('capture') : null;
+  const capture = mode === 'cover' || mode === 'video';
   const CoverScene = capture ? (await import('./scenes/Cover.js')).CoverScene : null;
+  const DirectorScene = mode === 'video' ? (await import('./capture/Director.js')).DirectorScene : null;
   const start = capture ? { w: Number(q.get('w')) || 1920, h: Number(q.get('h')) || 1080 } : viewport();
+  if (mode === 'video') {
+    // one CSS px per game px, whatever the window: the frames are the canvas itself
+    host.style.cssText = `position:absolute;left:0;top:0;right:auto;bottom:auto;width:${start.w}px;height:${start.h}px`;
+  }
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
@@ -56,13 +64,15 @@ async function boot() {
       width: start.w,
       height: start.h,
     },
-    render: { antialias: true, roundPixels: false },
+    render: { antialias: true, roundPixels: false, preserveDrawingBuffer: mode === 'video' },
     // capture Space and the arrow keys so they move the cursor instead of scrolling the host page
     input: { activePointers: 3, keyboard: { capture: [32, 37, 38, 39, 40] } },
-    scene: capture
-      ? [BootScene, PreloadScene, CoverScene]
-      : [BootScene, PreloadScene, MenuScene, LevelsScene, BackdropScene, GameScene, HudScene, OverlayScene],
-    callbacks: { preBoot: (g) => capture && g.registry.set('firstScene', 'Cover') },
+    scene: mode === 'video'
+      ? [BootScene, PreloadScene, BackdropScene, GameScene, HudScene, OverlayScene, CoverScene, DirectorScene]
+      : capture
+        ? [BootScene, PreloadScene, CoverScene]
+        : [BootScene, PreloadScene, MenuScene, LevelsScene, BackdropScene, GameScene, HudScene, OverlayScene],
+    callbacks: { preBoot: (g) => capture && g.registry.set('firstScene', mode === 'video' ? 'Director' : 'Cover') },
   });
   initSound(game);
 

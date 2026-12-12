@@ -383,19 +383,28 @@ Three concepts, each made at all three sizes, are in `covers/` as `cover-<a|b|c>
 - None of this is in `npm run build`: the scene is behind `import.meta.env.DEV` and the plugin only runs on the dev server.
 - No AI art was used, and no CraftPix art.
 
-### 12.2 Preview videos (15–20 s, silent, 16:9 and 2:3)
+### 12.2 Preview videos (18 s, silent, 1920×1080 and 1080×1620)
+
+`videos/preview-landscape.mp4` and `videos/preview-portrait.mp4`. Both are played through the real Game, HUD and overlay scenes, at normal speed, with no text added.
 
 | # | Time | Shot |
 |---|---|---|
-| 1 | 0.0–2.0 s | Close on a 2×2 board: tap, tap, a win line. Text "2×2" |
-| 2 | 2.0–4.5 s | The board-grow moment three times in quick cuts: 3×3, 5×5, 10×10, with the size stamp ticking |
-| 3 | 4.5–7.5 s | A 15×15 fight: the AI blocks, then X makes an open four, a double threat and a win sweep |
-| 4 | 7.5–10.0 s | Twist montage, 0.6 s each: rocks fall in, a piece slides down a chute, a bomb blasts O's away, a surge bolt, the Wildcard Δ wobbling in |
-| 5 | 10.0–13.0 s | A long camera pull-back from one piece to the whole 100×100 Grand Board, packed with features. Text "100×100" |
-| 6 | 13.0–16.0 s | Boss win: crown drop, confetti, a 3-star punch-in |
-| 7 | 16.0–18.0 s | The defeated robot "O" slumps, then the end card: logo plus "Can you make it lose on 100×100?" |
+| 0 | 0.0–0.7 s | The cover (concept B, re-rendered at the video's size) as the first frames |
+| 1 | 0.7–3.6 s | 2×2: X, O, X, the green win line, confetti, "You win!" |
+| 2 | 3.6–7.5 s | The board grows to 3×3 (the new row and column flash green); X wins on the diagonal |
+| 3 | 7.5–11.0 s | 5×5 with bombs: an O blocks X's row; X lands on the bomb next to it, the blast clears the O, and X finishes the four |
+| 4 | 11.0–15.0 s | A 10×10 boss board: X makes an open four, the AI blocks one end, X wins at the other; boss confetti, then the "10×10 conquered!" card |
+| 5 | 15.0–18.4 s | A 39×39 Minefield board in the Night theme with the Neon skin: one exchange in the middle fight, then the camera pulls back to show the whole board and the play all over it |
 
-For 2:3, the same shots reframed around the board centre, with the text stacked top and bottom. Capture uses a debug "director mode" that scripts the moves (seeded `playGame` with fixed agents), so takes are repeatable.
+**How they're made:**
+- The dev-only director (`src/capture/Director.js`) loads with `/?capture=video&concept=b&w=1920&h=1080&set=landscape` (and `w=1080&h=1620&set=portrait`).
+- It puts the game loop to sleep and steps the game itself at exactly 30 fps, so tab throttling doesn't matter. Each frame is saved by the dev server as `videos/frames/<set>/f00000.png` (gitignored).
+- `sh tools/video/encode.sh` encodes the frames: H.264, yuv420p, CRF 18, no audio track, faststart.
+- The cuts jump straight into set-up positions (a saved run, replayed). The director computes them for each board and checks them with the game's own rules: the bomb, the open four and the late board. In the scripted parts the AI's replies are queued, with its usual thinking pause.
+- The director plays with a throwaway copy of the save (`freezeSave`), with sound off. The HUD is scaled to its size on the game's usual 720-px short side.
+- `&only=0,5` re-records single shots while working on one.
+- The cover concept is a URL parameter, so re-cutting with the tester-vote winner means changing `concept=` and recording again.
+- None of this is in `npm run build`.
 
 ## 13. Open questions (for the user)
 

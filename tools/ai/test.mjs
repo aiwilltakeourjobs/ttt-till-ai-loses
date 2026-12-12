@@ -1,0 +1,280 @@
+// node test.mjs   (no dependencies)
+// Checks: rules + twists, immediate wins, blocks, perfect play on 3x3 / 4x4, speed on 100x100.
+
+import {
+  createBoard, cloneBoard, place, applyMove, undoMove, resolveLanding, checkWinAt, canLand, rng32,
+  EMPTY, ROCK, STAR, T_BOMB, T_SURGE, T_DOWN, T_RIGHT,
+  chooseMove, DIFFICULTY, levelConfig, playGame,
+} from '../../src/ai/index.js';
+
+let failed = 0, passed = 0;
+const check = (name, ok, extra = '') => {
+  if (ok) passed++; else failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
+};
+const SKILLS = Object.keys(DIFFICULTY);
+
+// ---------------------------------------------------------------- rules / twists
+{
+  const b = createBoard(5);
+  const R = { winLength: 3, players: [1, 2] };
+  place(b, 6, 2); place(b, 8, 2); b.tiles[7] = T_BOMB; place(b, 12, 1);
+  const before = cloneBoard(b);
+  const u = applyMove(b, 1, 7, R);
+  check('bomb removes adjacent enemy pieces only', b.cells[6] === EMPTY && b.cells[8] === EMPTY && b.cells[12] === 1 && b.tiles[7] === 0);
+  undoMove(b, u);
+  check('undo restores bomb, pieces and order', b.cells.join() === before.cells.join() && b.tiles.join() === before.tiles.join()
+    && JSON.stringify(b.order) === JSON.stringify(before.order));
+
+  const g = createBoard(5);
+  for (let y = 0; y < 5; y++) g.tiles[y * 5 + 2] = T_DOWN;
+  check('slide: piece drops to the bottom of a chute', resolveLanding(g, 2) === 22);
+  place(g, 22, 1);
+  check('slide: stacks on the piece below', resolveLanding(g, 2) === 17 && canLand(g, 17) && !canLand(g, 12));
+  g.tiles[0] = T_RIGHT; place(g, 1, ROCK);
+  check('slide: arrow blocked by a rock stays put', resolveLanding(g, 0) === 0);
+
+  const d = createBoard(9);
+  const RD = { winLength: 5, players: [1, 2], decay: 3 };
+  for (const i of [0, 2, 4]) applyMove(d, 1, i, RD);
+  applyMove(d, 1, 6, RD);
+  check('fading ink: oldest piece fades past the cap', d.cells[0] === EMPTY && d.order[1].join() === '2,4,6');
+
+  const w = createBoard(9);
+  const RW = { winLength: 5, players: [1, 2], decay: 4 };
+  for (const i of [0, 1, 2, 3]) place(w, i, 1);
+  const uw = applyMove(w, 1, 4, RW);
+  check('fading ink: a win counts before your oldest piece fades', uw.won === true);
+
+  const s = createBoard(7);
+  place(s, 0, 1); place(s, 1, STAR); place(s, 2, 1);
+  check('star stone counts for player 1', checkWinAt(s, 2, 1, 3));
+  place(s, 8, 2); place(s, 15, 2);
+  // (1,1)? star at index 1 = (1,0); player 2 line (1,0)-(1,1)-(1,2) = 1, 8, 15
+  check('star stone counts for player 2 too', checkWinAt(s, 15, 2, 3));
+
+  const sg = createBoard(5);
+  sg.tiles[12] = T_SURGE;
+  const us = applyMove(sg, 1, 12, { winLength: 4, players: [1, 2] });
+  check('surge tile grants an extra placement once', us.extra === true && sg.tiles[12] === 0);
+}
+
+// ------------------------------------------------ random tactical positions
+// Build a position where `owner` has exactly one way to complete a line now.
+function tacticalPosition(size, K, owner, other, r) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const b = createBoard(size);
+    const R = { winLength: K, players: [1, 2] };
+    // noise stones, kept sparse
+    const noise = Math.min(size * size * 0.15, 40);
+    for (let k = 0; k < noise; k++) {
+      const i = Math.floor(r() * size * size);
+      if (b.cells[i] === EMPTY) place(b, i, r() < 0.5 ? 1 : 2);
+    }
+    const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+    const [dx, dy] = dirs[Math.floor(r() * 4)];
+    const x0 = Math.floor(r() * size), y0 = Math.floor(r() * size);
+    const x1 = x0 + dx * (K - 1), y1 = y0 + dy * (K - 1);
+    if (x1 < 0 || y1 < 0 || x1 >= size || y1 >= size) continue;
+    const gapK = Math.floor(r() * K);
+    let gap = -1;
+    for (let k = 0; k < K; k++) {
+      const i = (y0 + dy * k) * size + (x0 + dx * k);
+      if (k === gapK) { b.cells[i] = EMPTY; gap = i; } else { b.cells[i] = owner; }
+    }
+    for (let p = 1; p <= 2; p++) { b.order[p] = []; }
+    for (let i = 0; i < b.cells.length; i++) if (b.cells[i] === 1 || b.cells[i] === 2) b.order[b.cells[i]].push(i);
+    // exactly one winning cell for owner, none for `other`
+    const winsFor = (p) => {
+      const out = [];
+      for (let i = 0; i < b.cells.length; i++) {
+        if (b.cells[i] !== EMPTY) continue;
+        b.cells[i] = p; if (checkWinAt(b, i, p, K)) out.push(i); b.cells[i] = EMPTY;
+      }
+      return out;
+    };
+    // nobody may have already won
+    let already = false;
+    for (let i = 0; i < b.cells.length && !already; i++) {
+      const v = b.cells[i];
+      if ((v === 1 || v === 2) && checkWinAt(b, i, v, K)) already = true;
+    }
+    if (already) continue;
+    const ow = winsFor(owner), tw = winsFor(other);
+    if (ow.length === 1 && ow[0] === gap && tw.length === 0) return { b, R, gap };
+  }
+  return null;
+}
+
+{
+  const r = rng32(42);
+  const sizes = [[3, 3], [5, 4], [9, 5], [15, 5], [40, 5], [100, 5]];
+  // Takes an immediate win (even when the opponent also threatens one).
+  for (const skill of SKILLS) {
+    let ok = 0, total = 0;
+    for (const [size, K] of sizes) {
+      for (let t = 0; t < 10; t++) {
+        const pos = tacticalPosition(size, K, 2, 1, r);
+        if (!pos) continue;
+        total++;
+        const m = chooseMove(pos.b, pos.R, 2, { difficulty: skill, rng: r });
+        if (m && m.index === pos.gap) ok++;
+      }
+    }
+    check(`takes immediate wins [${skill}]`, ok === total, `${ok}/${total}`);
+  }
+  // Blocks an immediate loss (skill >= easy; novice blocks only ~70% by design).
+  for (const skill of SKILLS) {
+    let ok = 0, total = 0;
+    for (const [size, K] of sizes) {
+      for (let t = 0; t < 10; t++) {
+        const pos = tacticalPosition(size, K, 1, 2, r);
+        if (!pos) continue;
+        total++;
+        const m = chooseMove(pos.b, pos.R, 2, { difficulty: skill, rng: r });
+        if (m && m.index === pos.gap) ok++;
+      }
+    }
+    if (skill === 'novice') console.log(`info  blocks immediate losses [novice] ${ok}/${total} (by design it sometimes misses)`);
+    else check(`blocks immediate losses [${skill}]`, ok === total, `${ok}/${total}`);
+  }
+}
+
+// --------------------------------------------- perfect play: exhaustive trees
+function exhaustive(size, K, aiFirst, seed) {
+  const b = createBoard(size);
+  const R = { winLength: K, players: aiFirst ? [2, 1] : [1, 2] };
+  const rng = rng32(seed);
+  const res = { games: 0, aiWins: 0, draws: 0, aiLosses: 0 };
+  const full = () => b.cells.indexOf(EMPTY) === -1;
+  function aiTurn() {
+    const m = chooseMove(b, R, 2, { difficulty: 'perfect', rng });
+    const u = applyMove(b, 2, m.index, R);
+    if (u.won) { res.games++; res.aiWins++; } else if (full()) { res.games++; res.draws++; } else humanTurn();
+    undoMove(b, u);
+  }
+  function humanTurn() {
+    for (let i = 0; i < b.cells.length; i++) {
+      if (b.cells[i] !== EMPTY) continue;
+      const u = applyMove(b, 1, i, R);
+      if (u.won) { res.games++; res.aiLosses++; } else if (full()) { res.games++; res.draws++; } else aiTurn();
+      undoMove(b, u);
+    }
+  }
+  if (aiFirst) aiTurn(); else humanTurn();
+  return res;
+}
+
+for (const aiFirst of [false, true]) {
+  let agg = { games: 0, aiWins: 0, draws: 0, aiLosses: 0 };
+  for (const seed of [1, 2, 3]) {
+    const r = exhaustive(3, 3, aiFirst, seed);
+    for (const k in agg) agg[k] += r[k];
+  }
+  check(`perfect never loses on 3x3, AI ${aiFirst ? 'first' : 'second'} (every opponent line, 3 seeds)`,
+    agg.aiLosses === 0, JSON.stringify(agg));
+}
+{
+  const t = performance.now();
+  const r = exhaustive(4, 3, true, 7);
+  check('perfect always wins 4x4 / 3-in-a-row going first (every opponent line)',
+    r.aiLosses === 0 && r.draws === 0, `${JSON.stringify(r)} in ${Math.round(performance.now() - t)} ms`);
+}
+{
+  const b = createBoard(3);
+  const g = playGame({ board: b, rules: { winLength: 3, players: [1, 2] } }, {
+    1: (bb, R, p) => chooseMove(bb, R, p, { difficulty: 'perfect', rng: rng32(5) }).index,
+    2: (bb, R, p) => chooseMove(bb, R, p, { difficulty: 'perfect', rng: rng32(6) }).index,
+  });
+  check('perfect vs perfect on 3x3 is a draw', g.winner === 0);
+}
+{
+  // 2x2 tutorial: the player (first) always wins on their 2nd move whatever the AI does.
+  let ok = true;
+  for (let a = 0; a < 4; a++) for (let o = 0; o < 4; o++) {
+    if (o === a) continue;
+    for (let c = 0; c < 4; c++) {
+      if (c === a || c === o) continue;
+      const b = createBoard(2); const R = { winLength: 2, players: [1, 2] };
+      applyMove(b, 1, a, R); applyMove(b, 2, o, R);
+      if (!applyMove(b, 1, c, R).won) ok = false;
+    }
+  }
+  check('2x2 / 2-in-a-row: the first player wins on move 2, always', ok);
+}
+
+// ------------------------------------------------------------------ timing
+function midgame(size, stones, r, lvl = null) {
+  const cfg = lvl ? levelConfig(lvl) : null;
+  const b = cfg ? cloneBoard(cfg.board) : createBoard(size);
+  const R = cfg ? cfg.rules : { winLength: 5, players: [1, 2] };
+  // clustered, game-like stones: several fronts, alternating colours, no finished lines
+  const fronts = 1 + Math.floor(stones / 40);
+  const centres = Array.from({ length: fronts }, () => [8 + Math.floor(r() * (size - 16)), 8 + Math.floor(r() * (size - 16))]);
+  let placed = 0, p = 1, guard = 0;
+  while (placed < stones && guard++ < stones * 50) {
+    const [cx, cy] = centres[Math.floor(r() * fronts)];
+    const x = cx + Math.round((r() - 0.5) * 12), y = cy + Math.round((r() - 0.5) * 12);
+    if (x < 0 || y < 0 || x >= size || y >= size) continue;
+    const i = y * size + x;
+    if (b.cells[i] !== EMPTY || !canLand(b, i)) continue;
+    b.cells[i] = p;
+    if (checkWinAt(b, i, p, R.winLength)) { b.cells[i] = EMPTY; continue; }
+    b.order[p].push(i);
+    placed++; p = 3 - p;
+  }
+  return { b, R };
+}
+
+{
+  const r = rng32(99);
+  // warm up the JIT the way a real game does (first move of a session)
+  const w = midgame(100, 60, r);
+  for (let k = 0; k < 5; k++) chooseMove(w.b, w.R, 2, { difficulty: 'expert', rng: r });
+
+  const rows = [];
+  for (const [label, stones, lvl] of [['100x100, 30 stones', 30], ['100x100, 120 stones', 120],
+    ['100x100, 400 stones', 400], ['level 99 board (all twists) + 120 stones', 120, 99],
+    ['level 69 board (fading ink) + 60 stones', 60, 69]]) {
+    for (const skill of ['medium', 'expert', 'perfect']) {
+      const times = [];
+      for (let k = 0; k < 25; k++) {
+        const { b, R } = midgame(100, stones, r, lvl);
+        const me = R.players.includes(3) ? 2 : 2;
+        const t = performance.now();
+        chooseMove(b, R, me, { difficulty: skill, rng: r });
+        times.push(performance.now() - t);
+      }
+      times.sort((a, c) => a - c);
+      rows.push({ label, skill, median: times[12], p95: times[23], max: times[24] });
+    }
+  }
+  console.log('\nTiming (ms per move, 25 positions each, Node ' + process.version + ')');
+  console.log('position'.padEnd(44) + 'skill'.padEnd(9) + 'median   p95     max');
+  for (const x of rows) {
+    console.log(x.label.padEnd(44) + x.skill.padEnd(9) + x.median.toFixed(1).padStart(6) + x.p95.toFixed(1).padStart(8) + x.max.toFixed(1).padStart(8));
+  }
+  // small boards where 'perfect' tries the exact solver (it must give up in time)
+  for (const [size, K, stones] of [[4, 3, 1], [5, 4, 9], [5, 4, 10], [7, 4, 33]]) {
+    const times = [];
+    for (let k = 0; k < 25; k++) {
+      const b = createBoard(size);
+      let p = 1, n = 0;
+      while (n < stones) { const i = Math.floor(r() * size * size); if (!b.cells[i]) { place(b, i, p); p = 3 - p; n++; } }
+      const t = performance.now();
+      chooseMove(b, { winLength: K, players: [1, 2] }, p, { difficulty: 'perfect', rng: r });
+      times.push(performance.now() - t);
+    }
+    times.sort((a, c) => a - c);
+    rows.push({ label: `${size}x${size} K${K}, ${stones} random stones (solver)`, skill: 'perfect', median: times[12], p95: times[23], max: times[24] });
+  }
+  console.log('');
+  for (const x of rows.slice(-4)) {
+    console.log(x.label.padEnd(44) + x.skill.padEnd(9) + x.median.toFixed(1).padStart(6) + x.p95.toFixed(1).padStart(8) + x.max.toFixed(1).padStart(8));
+  }
+  const worst = Math.max(...rows.map((x) => x.max));
+  check('every move under 50 ms (100x100 boards and solver boards)', worst < 50, `worst ${worst.toFixed(1)} ms`);
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

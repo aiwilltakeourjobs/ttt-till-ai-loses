@@ -1,3 +1,18 @@
+# Tic Tac Toe Till the AI Loses
+
+A CrazyGames HTML5 game (phaser), started from crazygames-template. The template notes below still apply; the parts about starters/ and `new-game` were for setup only.
+
+Beat a computer opponent at X-and-O on a 2×2 board, then 3×3, 4×4… up to 100×100, with a new twist every ten boards.
+
+| Where | What |
+|---|---|
+| [`docs/DESIGN.md`](docs/DESIGN.md) | The game design: rules per level band, AI curve, twists, camera, saves, ads, juice |
+| [`docs/ASSETS.md`](docs/ASSETS.md) | Asset plan and licences (what actually ships is in `CREDITS.md`) |
+| [`docs/AI.md`](docs/AI.md) | The engine-independent rules + AI module in `src/ai/` |
+| `tools/ai/` | Node checks for the AI: `npm test` (rules, wins/blocks, perfect play, speed), `npm run ai:matches`, `npm run ai:levels` |
+
+---
+
 # crazygames-template
 
 Starters for small HTML5 games on [CrazyGames](https://www.crazygames.com). All three share one CrazyGames layer:

@@ -1,24 +1,23 @@
 {
-  "name": "crazygames-template",
+  "name": "ttt-till-ai-loses",
   "version": "0.1.0",
   "private": true,
-  "description": "HTML5 starters for CrazyGames (vanilla, Phaser 2D, Three.js 3D) sharing one SDK wrapper, with build checks.",
+  "description": "Tic Tac Toe Till the AI Loses: an HTML5 game for CrazyGames (phaser).",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "check": "node scripts/build.mjs --check",
     "preview": "node scripts/build.mjs --preview",
-    "build:all": "node scripts/build.mjs --all",
-    "new-game": "node scripts/new-game.mjs",
-    "assets:demo": "node scripts/gen-demo-assets.mjs"
+    "test": "node tools/ai/test.mjs",
+    "ai:matches": "node tools/ai/matches.mjs > tools/ai/RESULTS.md",
+    "ai:levels": "node tools/ai/print-levels.mjs > tools/ai/LEVELS.md"
   },
   "engines": {
     "node": ">=20.19"
   },
   "dependencies": {
-    "phaser": "4.3.0",
-    "three": "0.187.0"
+    "phaser": "4.3.0"
   },
   "devDependencies": {
     "vite": "8.4.2"

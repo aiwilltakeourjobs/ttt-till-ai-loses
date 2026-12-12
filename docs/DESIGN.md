@@ -1,0 +1,344 @@
+# Tic Tac Toe Till the AI Loses: design
+
+> Beat the computer at X-and-O on a 2×2 board. Then it grows: 3×3, 4×4… all the way to 100×100.
+> Every ten boards something new lands on the grid.
+
+Platform: CrazyGames only. Engine: Phaser 3 (from `crazygames-template`). The AI and the rules are done and tested in [`src/ai/`](AI.md).
+Status: pre-build prep. No repo or game code exists yet.
+
+---
+
+## 1. The core loop
+
+1. A board appears, either brand new and one size bigger, or a retry of the same one.
+2. You are **X**. Place pieces against the AI's **O** until someone gets **K in a row** (rows, columns, diagonals), or the board fills or hits its move cap.
+3. **Win:** the board size stamps up ("12×12 conquered"), stars are awarded, there's a short celebration, and the board **grows** into the next one.
+   **Loss:** you retry the same board, and the AI quietly gets a little weaker each time (§3.3).
+   **Draw:** you retry with no penalty and no ad.
+4. Every 10th board is a **boss** 👑: the AI goes first, which is a big edge in five-in-a-row. Every 10th board after that **introduces a twist** ✨.
+
+There are 99 levels in all: level *L* is an (*L*+1)×(*L*+1) board. The full generated list is in [`tools/ai/LEVELS.md`](../tools/ai/LEVELS.md). It is printed straight from `ai/levels.js`, so the doc and the code can't drift apart.
+
+## 2. Rules per level band
+
+### 2.1 Win length
+
+| Board | Win length K | Why |
+|---|---|---|
+| 2×2 | 2 | Every pair of cells on a 2×2 board is a line. The player goes first, so they win on their 2nd tap whatever happens. Instant tutorial win (tested). |
+| 3×3 | 3 | Classic. Perfect play is a draw, so the AI is set to "novice" here. |
+| 4×4 | **3** (changed from the brief's 4) | 4-in-a-row on 4×4 is almost always a draw against anyone who blocks. 3-in-a-row on 4×4 is a forced win for whoever goes first (the tests confirm this exhaustively), so the player gets an early "I'm good at this" moment. |
+| 5×5 – 7×7 | 4 | Enough room to set up a double threat. |
+| 8×8 and up | **5 (cap)** | Five in a row keeps games local and short however big the board gets. Going to 6 would make games longer and more draw-prone. |
+
+| **Wildcard boards** (band 40–49, plus Remix/Grand boards that include it) | **4** | With three players blocking each other, 5 in a row almost never happens. In testing, about 85% of games ran out of moves. At 4, games end in about 25 placements and nobody runs out. |
+
+`winLengthFor(size)` in `levels.js`. Lines of more than K also win.
+
+### 2.2 Who goes first
+
+- **You go first** on every board except bosses. The first mover has a big edge at K=4 and K=5, which is fair for a game the player should usually win.
+- **Bosses (levels 9, 19, … 99): the AI goes first.** That alone is what makes a boss hard. The simulation showed that an extra skill bonus on top made them walls.
+- **Wildcard levels:** the turn order is first player → second player → Wildcard Δ.
+
+### 2.3 Ending a board
+
+| Situation | Result |
+|---|---|
+| You make K in a row | Win |
+| The AI (or the Wildcard) makes K in a row | Loss, retry |
+| Board full (only possible up to 7×7) | Draw, free retry |
+| **Move cap:** both sides have made 35 moves (boards 8×8 and up) | Draw ("Stalemate!"), free retry. A move counter appears once 10 or fewer moves are left |
+
+### 2.4 Bands
+
+| Levels | Boards | Band | Twist |
+|---|---|---|---|
+| 1–9 | 2×2 – 10×10 | **Classic** | none. Win length climbs 2 → 3 → 4 → 5 |
+| 10–19 | 11×11 – 20×20 | **Rocks** | blocked cells |
+| 20–29 | 21×21 – 30×30 | **Slides** | arrow strips move pieces |
+| 30–39 | 31×31 – 40×40 | **Bombs** | bomb tiles clear enemy pieces |
+| 40–49 | 41×41 – 50×50 | **Wildcard** | a third player, Δ (4 in a row on these boards) |
+| 50–59 | 51×51 – 60×60 | **Surge** | tiles that give an extra placement |
+| 60–69 | 61×61 – 70×70 | **Fading Ink** | your oldest piece disappears |
+| 70–79 | 71×71 – 80×80 | **Star Stones** | neutral stones that count for everyone |
+| 80–89 | 81×81 – 90×90 | **Remix** | 2 earlier twists per board (fixed per level) |
+| 90–99 | 91×91 – 100×100 | **Grand Board** | 3 twists per board. Level 99 (100×100) has rocks, slides, bombs, surge and the Wildcard |
+
+### 2.5 What each twist does
+
+All of this is implemented and unit-tested in `ai/board.js` (`applyMove`). Counts are per board and come from `ai/levels.js`. Densities are per cell, so the 15×15 area where a fight actually happens always holds a few of each feature, however big the board is.
+
+| Twist | Exact rule | Ramp within the band | Why it's fun |
+|---|---|---|---|
+| **Rocks** | Nobody can place on a rock, and rocks break lines. They come in clumps of 1–3. The 5×5 centre is always kept clear | 4% of cells on the intro board, rising to 7.6% (e.g. 5 rocks on 11×11, 30 on 20×20). From level 20, 2% background scatter | Lines have to bend around terrain, and some of your "open fours" are secretly closed |
+| **Slides** | Arrow tiles in strips of 2–5 ending in a rock "bumper". A piece placed on an arrow keeps moving that way while the next cell is free, and it can stack on a piece already there. A win is checked where it stops | Levels 20–24 have only ↓ chutes, levels 25–29 add ↑ ← → conveyors. About 1 strip per 110 cells | Gravity puzzles inside tic-tac-toe. You can drop a piece into a spot that looked blocked |
+| **Bombs** | Landing on a bomb removes **every enemy piece** in the 8 surrounding cells, then the bomb is used up. Your own pieces are safe | About 1.6% to 2.5% of cells | Comebacks: one bomb can break an enemy four. The AI values bombs by the enemies around them |
+| **Wildcard Δ** | A third player moves after you and the AI. It is "selfish": it builds its own lines and blocks only 25% of the time. **If Δ wins, you lose.** The board plays **4 in a row** | Δ's skill stays at 0.3, while the AI's skill drops by 0.15 to make up for it | Chaos that you can steer: let Δ block the AI for you, but don't let it get four |
+| **Surge** | Landing on a ⚡ tile gives the mover **one extra placement straight away**, then the tile is used up. Four + surge = win | About 1.2% of cells | A race to the tiles. Every open three near a ⚡ is a real threat |
+| **Fading Ink** | Each player keeps at most N pieces. Placing piece N+1 makes your **oldest** piece fade, *after* the win check (so a completing move always counts). The next piece to fade is drawn cracked | N = 9 on levels 60–64, 8 on 65–69. AI skill −0.12 | Memory and tempo: you can't build walls, threats come and go, and games stay short |
+| **Star Stones** | Neutral ★ stones, never adjacent to each other, that **count as part of every player's line** | About 0.8% of cells | Shortcuts that both sides fight over. A ★ in the middle of a line makes 4 stones enough |
+| **Remix (80–89)** | Two of Rocks, Slides, Bombs, Surge, Fading Ink and Stars, fixed per level (seeded) | AI skill 0.68–0.88 | Familiar rules, new combinations |
+| **Grand Board (90–99)** | Three twists, which can include the Wildcard (never together with Star Stones, because a ★ plus 4-in-a-row makes 3-stone lines). **Level 99, 100×100:** rocks + slides + bombs + surge + Wildcard | AI skill 0.61–0.86, lower on Wildcard and Fading Ink boards | The finale. The level-99 board holds about 680 rocks, 340 arrow tiles, 220 bombs, 85 surge tiles and 7 outposts |
+
+From level 20 on, a light scatter of background rocks (2%) breaks up the empty grid. From 21×21 up, each board also starts with a few **outposts**: one X and one O, two cells apart, well away from the centre (`size/12` of them, so 7–8 on the biggest boards). These give big boards more than one place to fight, and they are why the minimap and threat arrows exist (§5).
+
+## 3. AI difficulty
+
+### 3.1 How the AI plays
+
+The AI lives in `ai/ai.js` (see [ai/README.md](AI.md)). It only looks at empty cells within 2 of a stone. It scores each one with "window" counting: every K-long stretch through the cell that no enemy piece or rock blocks adds 10^(stones−1), once for the AI (attack) and once for each opponent (defence). On top of that it has a fixed list of priorities: win → block → double threat → forcing chain of fours (VCF) → defend threats → best quiet move. **Skill** (0–1) decides which of those layers switch on and how sloppy the quiet move is:
+
+| skill | block a win | make a fork | see threats | own VCF depth | opp VCF depth | defence weight | best-move chance | top-M | exact solve |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.05 | 63% | 0% | 0% | - | - | 0.53 | 34% | 6 | - |
+| 0.1 | 70% | 0% | 0% | - | - | 0.55 | 37% | 6 | - |
+| 0.2 | 85% | 20% | 0% | - | - | 0.60 | 44% | 5 | - |
+| 0.3 | 100% | 40% | 17% | - | - | 0.65 | 51% | 5 | - |
+| 0.4 | 100% | 60% | 33% | - | - | 0.70 | 58% | 4 | - |
+| 0.5 | 100% | 80% | 50% | - | - | 0.75 | 65% | 4 | - |
+| 0.6 | 100% | 100% | 67% | 3 | - | 0.80 | 72% | 3 | - |
+| 0.7 | 100% | 100% | 83% | 6 | - | 0.85 | 79% | 3 | - |
+| 0.8 | 100% | 100% | 100% | 6 | 3 | 0.90 | 86% | 2 | - |
+| 0.88 | 100% | 100% | 100% | 10 | 3 | 0.94 | 92% | 2 | - |
+| 0.95 | 100% | 100% | 100% | 10 | 6 | 0.97 | 96% | 1 | - |
+| 1 (perfect) | 100% | 100% | 100% | 10 | 6 | 1.00 | 100% | 1 | yes (≤16 empty cells) |
+
+It **always takes an immediate win**, at every skill. An AI that walks past a win looks broken rather than easy. Weakness comes instead from missed blocks (only at the lowest skills), not seeing open threes, not setting up forks, and sloppy quiet moves. Those are the mistakes a human can spot and punish, which makes winning feel earned.
+
+Named presets: novice 0.1, easy 0.3, medium 0.5, hard 0.7, expert 0.88, perfect 1.0.
+
+### 3.2 Skill per level
+
+```
+1-9   : 0.05 0.10 0.15 0.20 0.25 0.30 0.28 0.33 0.38👑
+10-19 : 0.31✨ 0.37 0.38 0.40 0.41 0.42 0.43 0.44 0.46 0.47👑
+20-29 : 0.37✨ 0.43 0.44 0.46 0.47 0.48 0.49 0.50 0.52 0.53👑
+30-39 : 0.43✨ 0.49 0.50 0.52 0.53 0.54 0.55 0.56 0.58 0.59👑
+40-49 : 0.34✨ 0.40 0.41 0.43 0.44 0.45 0.46 0.47 0.49 0.50👑   (Wildcard: −0.15, 4 in a row)
+50-59 : 0.55✨ 0.61 0.62 0.64 0.65 0.66 0.67 0.68 0.70 0.71👑
+60-69 : 0.49✨ 0.55 0.56 0.58 0.59 0.60 0.61 0.62 0.64 0.65👑   (Fading Ink: −0.12)
+70-79 : 0.67✨ 0.73 0.74 0.76 0.77 0.78 0.79 0.80 0.82 0.83👑
+80-89 : 0.73✨ 0.79 0.68 0.82 0.83 0.72 0.85 0.86 0.76 0.88👑   (dips = Fading Ink in the mix)
+90-99 : 0.67✨ 0.70 0.86 0.61 0.62 0.78 0.64 0.80 0.79 0.80👑   (dips = Wildcard and/or Fading Ink)
+```
+
+The formula, for band *k* ≥ 1 and position *j* in the band: `0.30 + 0.06k + 0.012j`, then −0.05 on a twist intro, −0.15 when the Wildcard is in play, −0.12 with Fading Ink, capped at **0.88**. Bosses get no skill bonus, because the AI moving first already makes them the spike of each band. Levels 7–9 dip (0.28/0.33/0.38) because 8×8 is the first five-in-a-row board (`aiSkillFor`). Each band starts a little *below* where the last one ended. A new twist arrives with a slightly easier opponent, so the player learns the twist instead of losing to it.
+
+The Wildcard Δ is always skill 0.3 in `style: 'selfish'`: it builds its own lines and blocks only 25% of the time, so it gets in both players' way.
+
+### 3.3 Dynamic difficulty (keeps people from quitting)
+
+- Each loss in a row on the same board takes **−0.07** off the AI's skill, down to a floor of 0.1 (`ddaSkill`). This is never shown, and it resets on a win. Draws don't count.
+- After 2 losses in a row, the hint button pulses (rewarded, §8).
+- After 4 losses in a row, a "Skip this board" option appears (rewarded). It saves the board as unbeaten (0 stars) and moves on. Skipped boards count toward progress but not toward "biggest board conquered" until they are beaten.
+
+## 4. How long a level takes
+
+Board size doesn't make a game longer, because five-in-a-row stays local. What sets the length is win length, skill and twists. The simulation in [`tools/ai/RESULTS.md`](../tools/ai/RESULTS.md) §3 plays two "player proxies" (the AI at a fixed skill, *not* real players) through the real level list, with retries and the dynamic difficulty switched on.
+
+| Stretch | Placements in a winning game | One game | Per level incl. retries | Cumulative play time (casual / good proxy) |
+|---|---|---|---|---|
+| Levels 1–6 (2×2 – 7×7, K 2–4) | 3–12 | 5–40 s | 0.1–0.9 min | about 3 min for all six |
+| Levels 7–9 (first five-in-a-row, first boss) | 19–35 | 1.5–3 min | 2–7 min | **17–18 min to conquer 10×10** |
+| Five-in-a-row boards, 11×11 and up | median 31–33 (range 18–52) | 1.5–3.5 min | about 2–8 min, bosses at the top | 46–63 min to 20×20 · 90–121 min to 30×30 |
+| Wildcard boards (4 in a row) | 18–37 | 1–2 min | 1.4–2.5 min | 138–187 min to 50×50 |
+| Whole game | — | — | average 2.1–2.6 tries per level | **about 5.5–6.5 hours to 100×100** |
+
+On average, the "good" proxy wins 51% of levels on the first try and the "casual" one 38%. No sampled level averages more than 4.3 tries, thanks to the dynamic difficulty. Bosses and the last board of each band are the spikes, at 4–8 min. The first session should run past CrazyGames' 10-minute playtime benchmark: the hook (the board growing) lands within 15 s, five-in-a-row arrives at about minute 3, and the first boss falls at about minute 17.
+
+**Caveat:** the proxies are AIs, not people, and the time assumes 4 s per human move and 1 s of AI animation. The curve is a starting point for tuning with Basic Launch data. Every number above lives in one place (`levels.js`).
+
+What keeps big boards from dragging:
+1. **Win length is capped at 5.**
+2. **Move cap of 35 each** (both sides). The counter shows only near the end, and hitting it is a draw and free retry.
+3. **The camera never makes you hunt:** it auto-frames the action, and threat arrows point off-screen (§5).
+4. **Fading Ink and Bombs shorten games** by removing pieces, so stalemate walls can't build up.
+5. **Outposts** start big boards in mid-game instead of at an empty sea.
+6. **AI thinking time is capped** to a 250–600 ms "thinking" animation, even though the real compute is 1–3 ms.
+
+## 5. Camera and controls
+
+### 5.1 Camera
+
+- **Up to about 12×12, the whole board fits** in 800×450 with no zoom (cells ≥ 32 px). The camera is fixed there.
+- **From 13×13 up,** the camera opens at about 44 px cells, centred on the action: the board centre on your first move, otherwise the last moves.
+- **Zoom range:** from "whole board" (overview; on 100×100 that's about 4 px cells) up to 96 px cells. **You can't place a piece below 18 px cells.** A tap there zooms in on the tapped spot instead, which prevents mis-taps on huge boards.
+- **Auto-follow:** after the AI moves, the camera eases (300 ms) to keep both the last X and the last O in view. It does nothing while you are dragging, and for 2 s after you pan by hand.
+- **Threat arrows:** an arrow sits at the screen edge for every off-screen cell where anyone could win next move, or where an open three exists. Red is the AI, blue is your own chances. Tap an arrow to fly there.
+- **Minimap** (boards ≥ 21): bottom-left, 96 px, showing pieces as dots and the view rectangle. Tap or drag it to jump. It is hidden at 800×450 unless toggled on.
+- **The board-grow moment** (the hook): at the end of a won level, the camera zooms out to the whole board, a new row and column slide in, the size stamp counts up, and then it zooms back to the centre. This takes about 1.5 s and can be skipped with a tap.
+
+### 5.2 Desktop
+
+| Action | Mouse | Keyboard |
+|---|---|---|
+| Place | Left click (a hover ghost shows where it will land, including the slide path) | Arrow keys move a cell cursor, Enter/Space places |
+| Pan | Drag with any button (a drag over 6 px never places) | WASD |
+| Zoom | Wheel, centred on the cursor | `+` / `-` |
+| Fit whole board / back | — | `F` |
+| Jump to the action | — | `C` |
+| Undo / Hint (rewarded) | buttons | `Z` / `H` |
+| Pause | button | `Esc` / `P` |
+
+### 5.3 Mobile and touch (portrait is not supported: 16:9 landscape down to 800×450)
+
+- **Tap** places. When cells are under 28 px on screen, it's **tap to aim, tap again to place**: the first tap shows a ghost piece and an aim ring, and tapping elsewhere moves the aim.
+- **One-finger drag** pans, **pinch** zooms around the pinch centre, and **double-tap** toggles between fit and 44 px.
+- Buttons are at least 44 px and sit in the corners, clear of the board: top-left pause, top-right undo and hint, bottom-left minimap, bottom-right zoom-fit.
+- Light haptics (`navigator.vibrate(10)`) on place, and longer on a win, where supported. Off in settings.
+
+## 6. Progression, unlocks, cosmetics
+
+- **The main goal is "Biggest board conquered: N×N"**, shown on the title screen and the level-end card. It is the value for a future CrazyGames leaderboard.
+- **Stars per board (0–3):** ★ win · ★★ win in at most *par* of your own moves · ★★★ win under par, first try, with no undo or hint. Par is `2K + 2`, so 12 moves for five-in-a-row, with tweaks for twists. There are 297 stars in total. Replaying a board for more stars is allowed from the level select.
+- **Level select:** a vertical "tower" of boards, each a mini thumbnail that gets bigger as you go up. The current board pulses.
+- **Cosmetics** (all drawn in code, no asset cost):
+  - **10 board themes**, one per boss beaten: Paper (default), Slate, Mint, Wood, Night, Candy, Blueprint, Sunset, Ink, Gold (100×100 boss).
+  - **6 piece skins**, unlocked by stars: classic (0), chunky (25★), dots (60★), neon (100★), brush (160★), gems (240★).
+  - **Victory trails:** the win-line effect, unlocked at 3-star milestones per band (all 10 boards in a band at ★★★).
+- **Daily Board 🎲** (unlocked after level 10, for D1 retention): one seeded board a day, size 15–40, with a random twist, shared by everyone. It keeps a streak counter. It is the main reason to come back tomorrow, together with the next twist teaser ("Level 20: something slides in…").
+- **After 100×100: Endless.** A 100×100 board with a random twist mix and rising AI skill, counting endless wins. This is post-launch, but the save schema already has room for it.
+
+## 7. Save schema (SDK Data module, version 1)
+
+One key, `ttt-till-ai-loses.save`, holding a JSON string. It is written at the end of every board, on settings changes, and as an in-progress snapshot after each of your moves. The SDK debounces writes. Read it once at boot. If it is missing, start fresh. If `v` is older than current, run `migrations[v]` in order.
+
+```jsonc
+{
+  "v": 1,
+  "best": 37,                 // highest level won (biggest board = best + 1, so 38×38)
+  "next": 38,                 // level the Play button opens
+  "stars": "3332312103…",     // one char per level (0–3), index = level − 1; "-" = skipped
+  "lossStreak": 2,            // losses in a row on `next` (dynamic difficulty)
+  "run": {                    // board in progress, so a reload resumes it (null when none)
+    "level": 38, "seed": 1, "moves": [612, 613, 650], "undos": 0, "hints": 0
+  },
+  "cosmetics": { "theme": "slate", "skin": "classic", "trail": "sparks" }, // unlocks derived from best/stars
+  "daily": { "last": "2026-12-12", "streak": 3, "best": 5, "won": true },
+  "endless": { "wins": 0 },
+  "seenIntros": ["rocks", "slides"], // twist intro cards already shown
+  "settings": { "music": 0.6, "sfx": 1, "haptics": true, "threatArrows": true, "aimConfirm": "auto" },
+  "stats": { "games": 120, "wins": 80, "draws": 4, "placed": 2400, "bombs": 12, "playMs": 5400000 }
+}
+```
+
+Around 1–2 KB, well under the 1 MB limit. Unlocks are **derived** from `best` and `stars`, not stored, so they can't get out of sync. `run.moves` replays through `applyMove` with the same `levelConfig(level, seed)`. Moves are stored as click cells, and replay is deterministic.
+
+## 8. Ads (CrazyGames SDK v3, via the template's `src/cg.js`)
+
+| Moment | Ad | Rules |
+|---|---|---|
+| Boot | none | `loadingStart` → `loadingStop` around the preload. No preroll ad of our own |
+| After a board ends (win or loss), when you press **Next** or **Retry** | **midgame** | Only from level 5 on (no ads in the first few minutes), only if ≥ 3 min since the last ad of any kind, never after a draw, never mid-board. Call `gameplayStop` before and `gameplayStart` after, with audio muted during the ad |
+| **Hint** button | rewarded | Shows the move the AI would make in your place (a strong AI pass on your side) as a glowing ghost for 3 s. The first hint on each of levels 1–10 is free, to teach the button |
+| **Undo** button | rewarded | Takes back your last move and the AI's reply. One free undo per board on levels 1–10 |
+| **Skip board** (after 4 losses in a row) | rewarded | §3.3 |
+| Any rewarded ad error (`adError`: unfilled, adblock, cooldown…) | — | **No reward**, plus a toast saying "No ad available right now". Always pass `adError` (the SDK would otherwise call `adFinished`) |
+
+Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and `gameplayStart`/`Stop` around boards and menus. No banners, since they are disabled in Basic Launch.
+
+## 9. Juice list
+
+**Placing**
+- Piece pops in with squash-and-stretch (120 ms, back-out ease) and a soft drop shadow.
+- Chip "clack" sound, pitched up one semitone per stone in your longest line through that cell, so building toward five sounds like climbing.
+- A small ink splat of particles in the player colour.
+
+**Tension**
+- Cells where someone wins next move pulse with a soft outline. This is an assist, on by default, and can be turned off.
+- Hovering over the AI's open three shows a faint dotted line.
+
+**AI turn**
+- 3-dot "thinking" bubble by the O avatar, 250–600 ms, scaled with skill.
+- The O piece arcs in from off-board.
+
+**Winning line**
+- A brush stroke sweeps through the K pieces (200 ms), the pieces bounce one after another, and the screen flashes white at 10% opacity.
+- Confetti on boards ≥ 10, and a big confetti cannon plus crown drop on bosses.
+
+**Board grows (the hook)**
+- Zoom out, a new row and column slide in with a wooden "thunk", the size stamp ticks "12×12 → 13×13", and the camera zooms back in.
+
+**Twists**
+- **Rocks:** fall in with dust at board start.
+- **Slides:** the piece visibly slides with tick sounds, and arrows shimmer.
+- **Bombs:** a 150 ms fuse spark, a boom with screen shake (4 px, 120 ms), enemy pieces fly off as debris, and the cell is scorched.
+- **Surge:** a lightning bolt into the cell, and the "+1 placement" badge bounces.
+- **Fading Ink:** your oldest piece is drawn at 40% opacity with cracks, so you can see which one fades next, and it dissolves into particles when it goes.
+- **Star stones:** a slow shimmer, and they light up in the colour of whoever uses them in a winning line.
+- **Wildcard:** the Δ piece wobbles in, and the Wildcard avatar wears a jester grin.
+
+**Results**
+- Stars punch in one by one with rising chimes.
+- The "biggest board" number rolls up like an odometer.
+
+**Loss**
+- A soft, short "aww" jingle, and the AI's winning line glows red.
+- The camera eases to show that line before the Retry card.
+
+**Feel**
+- 60 fps target with camera inertia on pan and rubber-band at the edges.
+- Every button has a 90% press scale and a click sound.
+- Music ducks during the win jingle.
+
+## 10. Onboarding: one click to gameplay
+
+- **The title screen is the 2×2 board.** A big empty 2×2 grid sits under the logo with a pulsing hand: "Tap a square". The first tap *is* the first move. No menus and no tutorial pages.
+- On 2×2 the AI places one O and you win on your second tap. Confetti and "2×2 conquered!", then the board grows to 3×3 and the logo slides away. **The whole hook is clear within about 15 seconds.**
+- Only one line of text per new idea. "Get 3 in a row" appears as a banner on 3×3, "Get 4 in a row" on 5×5, and so on, with the target K always shown as K dots in the top bar.
+- Each twist is introduced with **one card**: an icon, one sentence and a looping 2-second mini demo. It appears on the twist's first board and can be closed with a tap, and `seenIntros` stops it repeating. Examples: "Bombs clear enemy pieces next to them." "Arrows slide your piece until it hits something."
+- Undo and hint are free on levels 1–10, so players learn the buttons before they cost an ad.
+- Returning players: the title screen shows **Continue 38×38** as the one big button. Level select and Daily Board are smaller buttons.
+
+## 11. Name
+
+**Chosen by the user on 2026-12-12: "Tic Tac Toe Till the AI Loses".** It says exactly what you do: keep playing, board after board, until the AI is beaten, all the way to 100×100.
+
+- **Store title:** "Tic Tac Toe Till the AI Loses". The cover and description carry the hook "2×2 → 100×100".
+- **Web check (2026-12-12):** no game uses this title or the phrases "Tic Tac Toe Till" or "Tic Tac Toe Until".
+- **Risk to keep in mind:** CrazyGames already has a game called plain "Tic Tac Toe" (crazygames.com/game/tic-tac-toe), and it doesn't accept names that are easy to confuse. "Till the AI Loses" is what sets this one apart, so it must always be part of the title, never cut down to "Tic Tac Toe". If CrazyGames pushes back anyway, the fallback is "Defeat the AI: Tic Tac Toe 2×2 to 100×100", which puts the unique part first.
+- **Short form** (save key, repo name, cover text): `ttt-till-ai-loses`. The repo name is decided when the repo is made.
+
+Names considered earlier: Upgrid, Outrow, Gridrise (too close to GRIDRUSH and Gridle), Hundred Square, Ten Thousand Squares, Grow a Row, Board Ascent, Noughtscape, XO Ascent, plus variants like "Tic Tac Toe Until the AI Falls", "Tic Tac Toe Till the Bot Breaks" and "Outsmart the AI: Growing Tic Tac Toe".
+
+## 12. Cover concept and preview video
+
+### 12.1 Cover (1920×1080, 800×1200, 800×800)
+
+- **Concept: "The board that won't stop growing."** A perspective shot of a huge grid curving away to the horizon like a landscape, on a paper-white board with mint and coral accents. In the foreground, a giant chunky **X** slams down with motion lines and ink splats, breaking a row of O's, and a glowing 5-in-a-row line runs toward the viewer.
+- Bottom-left: a small 2×2 board, then an arrow, then the huge board, so the hook reads at thumbnail size. The logo is stacked top-centre in Fredoka Bold with a slight 3D extrude: a big **"TIC TAC TOE"**, then a coral ribbon **"TILL THE AI LOSES"** underneath. Next to it sits a small robot-face "O" with a dizzy/defeated look, and a tagline pill "2×2 → 100×100".
+- The title is long, so the logo is two lines and the ribbon text is at least 1/12 of the cover height so it reads at thumbnail size.
+- Bright, high contrast, no tiny text. The 800×800 crop is the X, the line and the logo. The 800×1200 crop stacks the 2×2 → 100×100 arrow vertically.
+- It's made by compositing an in-game render (code-drawn pieces at high res) with a perspective transform and particles. No AI art is needed. The user can try an AI image tool for the backdrop if they want, but **never with CraftPix art** (not used here anyway).
+
+### 12.2 Preview videos (15–20 s, silent, 16:9 and 2:3)
+
+| # | Time | Shot |
+|---|---|---|
+| 1 | 0.0–2.0 s | Close on a 2×2 board: tap, tap, a win line. Text "2×2" |
+| 2 | 2.0–4.5 s | The board-grow moment three times in quick cuts: 3×3, 5×5, 10×10, with the size stamp ticking |
+| 3 | 4.5–7.5 s | A 15×15 fight: the AI blocks, then X makes an open four, a double threat and a win sweep |
+| 4 | 7.5–10.0 s | Twist montage, 0.6 s each: rocks fall in, a piece slides down a chute, a bomb blasts O's away, a surge bolt, the Wildcard Δ wobbling in |
+| 5 | 10.0–13.0 s | A long camera pull-back from one piece to the whole 100×100 Grand Board, packed with features. Text "100×100" |
+| 6 | 13.0–16.0 s | Boss win: crown drop, confetti, a 3-star punch-in |
+| 7 | 16.0–18.0 s | The defeated robot "O" slumps, then the end card: logo plus "Can you make it lose on 100×100?" |
+
+For 2:3, the same shots reframed around the board centre, with the text stacked top and bottom. Capture uses a debug "director mode" that scripts the moves (seeded `playGame` with fixed agents), so takes are repeatable.
+
+## 13. Open questions (for the user)
+
+1. ~~Name~~: decided, **Tic Tac Toe Till the AI Loses** (§11).
+2. **4×4 uses 3-in-a-row** instead of the brief's 4. OK?
+3. **Move cap of 35 each, then a draw:** fine, or would you rather have a tiebreak (longest unblocked line wins) so big boards never end in a draw?
+4. **Wildcard boards play 4 in a row,** because 5 turned almost every simulated game into a stalemate. OK?
+5. **Twist order:** Rocks → Slides → Bombs → Wildcard → Surge → Fading Ink → Star Stones → Remix → Grand. Swap anything? (Gravity is now "Slides", which covers chutes and conveyors with one rule.)
+6. **Daily Board:** include it at launch (recommended for D1 retention) or after Basic Launch data?
+7. **Music:** one track (314 KB) or two (+1.2 MB)?
+8. **Asset downloads:** approve the list in [ASSETS.md](ASSETS.md). The Kenney zips need a click in the browser pane, since they only have signed links.
+
+## Appendix: files in this folder
+
+- `DESIGN.md`: this document
+- `ASSETS.md`: proposed downloads with licences and sizes
+- `ai/`: rules + AI + level generator (ES modules, no dependencies), `test.mjs`, `matches.mjs`, `RESULTS.md`, `LEVELS.md`

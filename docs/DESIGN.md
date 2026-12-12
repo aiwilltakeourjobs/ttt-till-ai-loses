@@ -364,7 +364,15 @@ Names considered earlier: Upgrid, Outrow, Gridrise (too close to GRIDRUSH and Gr
 
 ### 12.1 Cover (1920×1080, 800×1200, 800×800)
 
-Three concepts, each made at all three sizes, are in `covers/` as `cover-<a|b|c>-<landscape|portrait|square>.png`. The user picks one for the listing.
+**Final cover (chosen by the user on 2026-12-12): B, polished.** It's in `covers/cover-landscape.png` (1920×1080), `covers/cover-portrait.png` (800×1200) and `covers/cover-square.png` (800×800). Tester vote: B 2 of 4 first picks; points B 9, C 8, A 7.
+
+Polish after the vote (`concept=final` in the Cover scene):
+- **Bigger hook:** the "TILL THE AI LOSES" ribbon and its text are 22% bigger. Every tester found it too small on every concept.
+- **The growing board is visible:** three testers read B as plain tic tac toe. Now the X and O stand on a faint game board that runs away to a horizon behind the logo, with cells shrinking into the distance, a scatter of faded stones, and a bomb tile and a rock from the game (landscape and portrait; in the square there's no free cell big enough for them). There's still no text but the title.
+- **The slash is the game's win capsule:** a solid gold capsule with an ink rim, a lit top edge and a soft glow. Two testers had read the old glowing bar as a lightsaber or a rhythm game.
+- **Square re-framed:** the marks are a bit smaller and closer together, so the O and the capsule fit with room to spare. The old one cropped the O at the right edge.
+
+The three concepts the testers voted on stay in `covers/` as `cover-<a|b|c>-<landscape|portrait|square>.png`:
 
 - **A, "the board that grows":** boards of 2×2, 3×3, 5×5, 8×8 and 13×13 step up and out of the frame, with the small ones on top. The 2×2 shows its winning pair. The logo sits top-left (landscape) or top-centre (portrait, square).
 - **B, "X vs the AI":** a big blue X on a blue half, facing a red O on a red half, split by a slanted edge. A glowing gold slash crosses out the O. It's the most minimal of the three and reads best at thumbnail size.
@@ -389,7 +397,7 @@ Three concepts, each made at all three sizes, are in `covers/` as `cover-<a|b|c>
 
 | # | Time | Shot |
 |---|---|---|
-| 0 | 0.0–0.7 s | The cover (concept B, re-rendered at the video's size) as the first frames |
+| 0 | 0.0–0.7 s | The final cover (re-rendered at the video's size) as the first frames |
 | 1 | 0.7–3.6 s | 2×2: X, O, X, the green win line, confetti, "You win!" |
 | 2 | 3.6–7.5 s | The board grows to 3×3 (the new row and column flash green); X wins on the diagonal |
 | 3 | 7.5–11.0 s | 5×5 with bombs: an O blocks X's row; X lands on the bomb next to it, the blast clears the O, and X finishes the four |
@@ -397,13 +405,13 @@ Three concepts, each made at all three sizes, are in `covers/` as `cover-<a|b|c>
 | 5 | 15.0–18.4 s | A 39×39 Minefield board in the Night theme with the Neon skin: one exchange in the middle fight, then the camera pulls back to show the whole board and the play all over it |
 
 **How they're made:**
-- The dev-only director (`src/capture/Director.js`) loads with `/?capture=video&concept=b&w=1920&h=1080&set=landscape` (and `w=1080&h=1620&set=portrait`).
+- The dev-only director (`src/capture/Director.js`) loads with `/?capture=video&concept=final&w=1920&h=1080&set=landscape` (and `w=1080&h=1620&set=portrait`).
 - It puts the game loop to sleep and steps the game itself at exactly 30 fps, so tab throttling doesn't matter. Each frame is saved by the dev server as `videos/frames/<set>/f00000.png` (gitignored).
 - `sh tools/video/encode.sh` encodes the frames: H.264, yuv420p, CRF 18, no audio track, faststart.
 - The cuts jump straight into set-up positions (a saved run, replayed). The director computes them for each board and checks them with the game's own rules: the bomb, the open four and the late board. In the scripted parts the AI's replies are queued, with its usual thinking pause.
 - The director plays with a throwaway copy of the save (`freezeSave`), with sound off. The HUD is scaled to its size on the game's usual 720-px short side.
 - `&only=0,5` re-records single shots while working on one.
-- The cover concept is a URL parameter, so re-cutting with the tester-vote winner means changing `concept=` and recording again.
+- The cover is a URL parameter (`concept=`). When only the cover changes, re-render it at the video size (`/?capture=cover&concept=final&w=1920&h=1080&name=...`), copy it over frames `f00000`–`f00020` of each set, and run `encode.sh` again. There's no need to re-record the reel; the videos were re-cut this way for the final cover.
 - None of this is in `npm run build`.
 
 ## 13. Open questions (for the user)

@@ -6,7 +6,7 @@ import { CELL } from '../config.js';
 import { RUN_GEN } from '../scenes/Game.js';
 import { levelConfig, applyMove, undoMove, cloneBoard, chooseMove, resolveLanding, EMPTY, T_PLAIN, T_BOMB, PLAYER, AI, DIRS } from '../ai/index.js';
 
-// Dev-only preview-video director (CrazyGames listing): /?capture=video&concept=b&w=1920&h=1080&set=landscape
+// Dev-only preview-video director (CrazyGames listing): /?capture=video&concept=final&w=1920&h=1080&set=landscape
 //
 // It plays a scripted highlight reel through the real Game, Hud and Overlay scenes and saves every
 // frame. The game loop is put to sleep and stepped by hand at exactly 30 fps, so the result doesn't

@@ -10,6 +10,9 @@ import { THEMES, drawPiece } from '../theme.js';
 //   a  "the board that grows": 2x2, 3x3 ... boards marching up into a huge grid
 //   b  "X vs the AI": a big blue X facing a red O, a winning slash through the O
 //   c  "the AI's last stand": a big, nearly full board with one glowing winning cell
+//   final  B polished after the tester vote (docs/DESIGN.md §12.1): a 22% bigger ribbon, a faint board
+//          receding to a corner (the growing-board hook), the slash drawn as the game's win capsule.
+//          Saved as covers/cover-<landscape|portrait|square>.png; the videos open on it.
 
 const T = THEMES.paper;
 const INK = '#1d2536';
@@ -37,7 +40,7 @@ export class CoverScene extends Phaser.Scene {
     this.H = H;
     this.shape = H > W * 1.1 ? 'portrait' : H > W * 0.85 ? 'square' : 'landscape';
     const concept = (q.get('concept') || 'a').toLowerCase();
-    ({ a: () => this.grows(), b: () => this.versus(), c: () => this.lastStand() }[concept] || (() => this.grows()))();
+    ({ a: () => this.grows(), b: () => this.versus(), c: () => this.lastStand(), final: () => this.final() }[concept] || (() => this.grows()))();
     const name = q.get('name');
     if (!name) return;
     this.time.delayedCall(500, () => {
@@ -125,7 +128,7 @@ export class CoverScene extends Phaser.Scene {
   }
 
   /** The logo: "TIC TAC TOE" in big white letters over a red "TILL THE AI LOSES" ribbon. */
-  title(x, y, width) {
+  title(x, y, width, { ribbon = 1 } = {}) {
     const c = this.add.container(x, y);
     const probe = this.add.text(0, 0, 'TIC TAC TOE', { fontFamily: FONT, fontSize: '100px', fontStyle: '700' });
     const F = Math.floor((100 * width) / probe.width / 1.06);
@@ -134,8 +137,9 @@ export class CoverScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: `${F}px`, fontStyle: '700', color: '#ffffff', stroke: INK, strokeThickness: Math.round(F * 0.16),
     }).setOrigin(0.5);
     big.setShadow(0, Math.round(F * 0.07), '#000000', 0, true, true);
-    const small = this.add.text(0, 0, 'TILL THE AI LOSES', { fontFamily: FONT, fontSize: `${Math.round(F * 0.45)}px`, fontStyle: '700', color: '#ffffff' }).setOrigin(0.5);
-    const rw = Math.max(big.width * 0.86, small.width + F * 0.7), rh = F * 0.72;
+    const small = this.add.text(0, 0, 'TILL THE AI LOSES', { fontFamily: FONT, fontSize: `${Math.round(F * 0.45 * ribbon)}px`, fontStyle: '700', color: '#ffffff' }).setOrigin(0.5);
+    small.setShadow(0, Math.round(F * 0.04 * ribbon), '#9c2a31', 0, false, true);
+    const rw = Math.max(big.width * 0.86 * ribbon, small.width + F * 0.7 * ribbon), rh = F * 0.72 * ribbon;
     const ry = big.height / 2 + rh * 0.42;
     const rib = this.add.graphics();
     rib.fillStyle(0x000000, 0.3);
@@ -223,6 +227,127 @@ export class CoverScene extends Phaser.Scene {
     }
     const [tx, ty, tw] = L.title;
     this.title(tx, ty, tw);
+  }
+
+  // ------------------------------------------------- final: B, polished after the tester vote
+
+  /**
+   * The growing-board hook: a faint game board lying flat under the X and O and running away to a
+   * horizon (hy), so its cells shrink into the distance and it never seems to end. Lines fade out
+   * where cells get too small to draw cleanly. Returns a projector for putting things on the board.
+   */
+  floorBoard(hy, F, near = 3, far = 160, alpha = 0.17) {
+    const { W, H } = this;
+    const k = (H - hy) * near; // ground line at depth d is at y = hy + k / d; the frame's bottom is d = near
+    const cx = W / 2;
+    const g = this.add.graphics().setDepth(1);
+    const fade = (px) => Phaser.Math.Clamp((px - 2.5) / 14, 0, 1);
+    // across: one line per board row
+    for (let d = near; d < far; d++) {
+      const y = hy + k / d, gap = k / d - k / (d + 1);
+      const a = alpha * fade(gap);
+      if (a < 0.004) break;
+      g.lineStyle(Math.max(1, Math.min(4, gap * 0.04)), 0xffffff, a);
+      g.lineBetween(0, y, W, y);
+    }
+    // along: lines meeting at the vanishing point, drawn in pieces that fade with the cell width
+    const steps = [];
+    for (let d = near; d < far; d *= 1.12) steps.push(d);
+    const maxX = Math.ceil(((W / 2) * far) / F);
+    for (let x = -maxX; x <= maxX; x++) {
+      for (let t = 0; t < steps.length - 1; t++) {
+        const d0 = steps[t], d1 = steps[t + 1];
+        const x0 = cx + (F * x) / d0, x1 = cx + (F * x) / d1;
+        if ((x0 < 0 && x1 < 0) || (x0 > W && x1 > W)) continue;
+        const a = alpha * fade(F / d1);
+        if (a < 0.004) continue;
+        g.lineStyle(Math.max(1, Math.min(4, (F / d0) * 0.02)), 0xffffff, a);
+        g.lineBetween(x0, hy + k / d0, x1, hy + k / d1);
+      }
+    }
+    // the centre of cell (x, d) on screen, with its size there
+    return (x, d) => ({ x: cx + (F * (x + 0.5)) / (d + 0.5), y: hy + k / (d + 0.5), w: F / (d + 0.5), h: k / d - k / (d + 1) });
+  }
+
+  /** A capsule from a to b (one rotated rounded shape per layer, so stacked layers never seam). */
+  capsule(a, b, layers, depth) {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const g = this.add.graphics().setPosition((a.x + b.x) / 2, (a.y + b.y) / 2).setRotation(Math.atan2(b.y - a.y, b.x - a.x)).setDepth(depth);
+    for (const { w, color, alpha, dy = 0, inset = 0 } of layers) {
+      const l = len - inset * 2;
+      g.fillStyle(color, alpha);
+      g.fillRoundedRect(-l / 2 - w / 2, dy - w / 2, l + w, w, w / 2);
+    }
+    return g;
+  }
+
+  final() {
+    const { W, H } = this;
+    const blue = 0x2f80ed, red = 0xf2545b, gold = 0xffd23f;
+    this.backdrop(0x0f2147, 0x0a1430);
+    const p = this.shape === 'portrait'
+      ? [[0, 0.62 * H], [W, 0.48 * H], [W, H], [0, H]]
+      : [[0.6 * W, 0], [W, 0], [W, H], [0.44 * W, H]];
+    const g = this.add.graphics();
+    g.fillStyle(0x3b0f1f, 1);
+    g.fillPoints(p.map(([x, y]) => ({ x, y })), true);
+    g.lineStyle(Math.max(6, Math.min(W, H) * 0.012), 0xffffff, 0.18);
+    g.lineBetween(p[0][0], p[0][1], this.shape === 'portrait' ? p[1][0] : p[3][0], this.shape === 'portrait' ? p[1][1] : p[3][1]);
+    const L = {
+      landscape: { x: [0.25 * W, 0.63 * H], o: [0.755 * W, 0.63 * H], s: 0.6 * H, title: [0.5 * W, 0.19 * H, 0.58 * W], hy: 0.3 * H, F: 0.3 * W },
+      portrait: { x: [0.32 * W, 0.46 * H], o: [0.67 * W, 0.765 * H], s: 0.56 * W, title: [0.5 * W, 0.135 * H, 0.86 * W], hy: 0.25 * H, F: 0.62 * W },
+      square: { x: [0.28 * W, 0.68 * H], o: [0.72 * W, 0.68 * H], s: 0.36 * W, title: [0.5 * W, 0.2 * H, 0.82 * W], hy: 0.32 * H, F: 0.5 * W },
+    }[this.shape];
+    const logo = this.title(L.title[0], L.title[1], L.title[2], { ribbon: 1.22 }).setDepth(10);
+    const lb = logo.getBounds();
+
+    // the board under the duel, running away to the horizon behind the logo, with play on it
+    const at = this.floorBoard(L.hy, L.F);
+    const clear = (c) => {
+      const rx = c.w * 0.6, ry = c.h * 0.6;
+      if (c.x + rx > lb.left - 8 && c.x - rx < lb.right + 8 && c.y + ry > lb.top - 8 && c.y - ry < lb.bottom + 8) return false;
+      for (const m of [L.x, L.o]) if (Math.hypot(c.x - m[0], c.y - m[1]) < L.s * 0.6 + c.w * 0.5) return false;
+      return c.x - rx > 0 && c.x + rx < W && c.y + ry < H;
+    };
+    const lay = (key, c, alpha) => this.add.image(c.x, c.y, key).setDisplaySize(c.w * 0.9, c.h * 0.9).setAlpha(alpha).setDepth(2);
+    // a bomb and a rock from the game in the nearest free cells big enough to read (one each side
+    // of the middle), then a scatter of faded stones further out
+    const cells = [];
+    for (let d = 3; d < 22; d++) {
+      const span = Math.ceil(((W / 2) * (d + 1)) / L.F);
+      for (let x = -span; x < span; x++) {
+        const c = at(x, d);
+        if (clear(c) && c.w >= 9) cells.push({ ...c, d, gx: x });
+      }
+    }
+    const big = cells.filter((c) => c.w >= Math.min(W, H) * 0.075).sort((p, q) => q.w - p.w || Math.abs(p.gx) - Math.abs(q.gx));
+    const bombC = big[0];
+    const rockC = big.find((c) => bombC && Math.sign(c.gx + 0.5) !== Math.sign(bombC.gx + 0.5) && c.d >= bombC.d + 1) ?? big[1];
+    if (bombC) lay('bomb', bombC, 0.9);
+    if (rockC) lay('rock', rockC, 0.85);
+    const rand = rng(31);
+    for (const c of cells) {
+      if (c === bombC || c === rockC || c.d < 4) continue;
+      if ([bombC, rockC].some((o) => o && Math.abs(o.gx - c.gx) <= 1 && Math.abs(o.d - c.d) <= 1)) continue;
+      const r = rand();
+      if (r < 0.085) lay(r < 0.045 ? 'pX' : 'pO', c, 0.45 + 0.25 * Math.min(1, 6 / c.d));
+    }
+
+    // the duel
+    const dp = 5;
+    this.glow(L.x[0], L.x[1], L.s * 0.78, blue, 1.3).setDepth(dp);
+    this.glow(L.o[0], L.o[1], L.s * 0.72, red, 1.1).setDepth(dp);
+    this.piece('x', L.x[0], L.x[1], L.s, blue).setDepth(dp);
+    this.piece('o', L.o[0], L.o[1], L.s, red).setDepth(dp);
+    // the win line: the game's solid capsule (ink rim, bright core, a lit top edge), in a soft glow
+    const a = { x: L.o[0] - L.s * 0.47, y: L.o[1] + L.s * 0.37 }, b = { x: L.o[0] + L.s * 0.47, y: L.o[1] - L.s * 0.37 };
+    const w = L.s * 0.15;
+    const layers = [];
+    for (let k = 10; k >= 1; k--) layers.push({ w: w * (1.15 + k * 0.28), color: gold, alpha: 0.04 });
+    layers.push({ w: w * 1.32, color: 0x1d2536, alpha: 0.75, dy: w * 0.06 });
+    layers.push({ w, color: gold, alpha: 1 });
+    layers.push({ w: w * 0.24, color: 0xfff6c8, alpha: 0.9, dy: -w * 0.2, inset: w * 0.25 });
+    this.capsule(a, b, layers, dp + 1);
   }
 
   // ------------------------------------------------------- C: the AI's last stand

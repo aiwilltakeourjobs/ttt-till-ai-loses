@@ -10,12 +10,42 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const starter = process.env.STARTER;
 const root = starter ? path.join(HERE, 'starters', starter) : HERE;
 
+// Dev server only: the cover scene (src/scenes/Cover.js) POSTs its snapshot here and
+// it is saved as covers/<name>.png. Nothing of this is in the build.
+const coverCapture = {
+  name: 'cover-capture',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use('/__capture', (req, res) => {
+      const name = new URL(req.url, 'http://local').searchParams.get('name') || '';
+      if (req.method !== 'POST' || !/^[a-z0-9-]+\.png$/.test(name)) {
+        res.statusCode = 400;
+        return res.end('POST /__capture?name=<a-z0-9->.png');
+      }
+      const chunks = [];
+      let size = 0;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > 30 * 1024 * 1024) req.destroy();
+        else chunks.push(c);
+      });
+      req.on('end', () => {
+        fs.mkdirSync(path.join(HERE, 'covers'), { recursive: true });
+        fs.writeFileSync(path.join(HERE, 'covers', name), Buffer.concat(chunks));
+        res.end('saved');
+      });
+    });
+  },
+};
+
 export default defineConfig({
+  plugins: [coverCapture],
   root,
   base: './', // relative URLs in the built index.html (CrazyGames requires relative paths)
   publicDir: 'public', // copied as-is: public/assets/x.png -> dist/assets/x.png

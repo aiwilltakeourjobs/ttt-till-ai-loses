@@ -42,6 +42,9 @@ export class PreloadScene extends Phaser.Scene {
     buildUiTextures(this);
     cg.loadingStop();
     syncMusic();
+    // dev-only cover capture (main.js) goes straight to its own scene
+    const first = this.registry.get('firstScene');
+    if (first) return this.scene.start(first);
     const s = getSave();
     // New players land straight in gameplay: the 2x2 board is the title screen.
     if (s.best === 0 && !s.run) this.scene.start('Game', { level: 1, title: true });

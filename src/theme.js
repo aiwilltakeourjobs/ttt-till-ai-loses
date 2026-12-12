@@ -95,7 +95,7 @@ function drawShape(g, shape, color, w, ox = 0, oy = 0, alpha = 1) {
   }
 }
 
-function drawPiece(g, shape, color, skin) {
+export function drawPiece(g, shape, color, skin) {
   const shadow = 0x000000;
   if (skin === 'classic') {
     drawShape(g, shape, shadow, 18, 0, 4, 0.16);

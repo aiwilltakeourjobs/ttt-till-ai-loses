@@ -353,7 +353,7 @@ Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and
 
 **Chosen by the user on 2026-12-12: "Tic Tac Toe Till the AI Loses".** It says exactly what you do: keep playing, board after board, until the AI is beaten, all the way to 100×100.
 
-- **Store title:** "Tic Tac Toe Till the AI Loses". The cover and description carry the hook "2×2 → 100×100".
+- **Store title:** "Tic Tac Toe Till the AI Loses". The description carries the hook "2×2 → 100×100"; the covers show it as pictures, because CrazyGames allows only the title as text.
 - **Web check (2026-12-12):** no game uses this title or the phrases "Tic Tac Toe Till" or "Tic Tac Toe Until".
 - **Risk to keep in mind:** CrazyGames already has a game called plain "Tic Tac Toe" (crazygames.com/game/tic-tac-toe), and it doesn't accept names that are easy to confuse. "Till the AI Loses" is what sets this one apart, so it must always be part of the title, never cut down to "Tic Tac Toe". If CrazyGames pushes back anyway, the fallback is "Defeat the AI: Tic Tac Toe 2×2 to 100×100", which puts the unique part first.
 - **Short form** (save key, repo name, cover text): `ttt-till-ai-loses`. The repo name is decided when the repo is made.
@@ -364,11 +364,24 @@ Names considered earlier: Upgrid, Outrow, Gridrise (too close to GRIDRUSH and Gr
 
 ### 12.1 Cover (1920×1080, 800×1200, 800×800)
 
-- **Concept: "The board that won't stop growing."** A perspective shot of a huge grid curving away to the horizon like a landscape, on a paper-white board with mint and coral accents. In the foreground, a giant chunky **X** slams down with motion lines and ink splats, breaking a row of O's, and a glowing 5-in-a-row line runs toward the viewer.
-- Bottom-left: a small 2×2 board, then an arrow, then the huge board, so the hook reads at thumbnail size. The logo is stacked top-centre in Fredoka Bold with a slight 3D extrude: a big **"TIC TAC TOE"**, then a coral ribbon **"TILL THE AI LOSES"** underneath. Next to it sits a small robot-face "O" with a dizzy/defeated look, and a tagline pill "2×2 → 100×100".
-- The title is long, so the logo is two lines and the ribbon text is at least 1/12 of the cover height so it reads at thumbnail size.
-- Bright, high contrast, no tiny text. The 800×800 crop is the X, the line and the logo. The 800×1200 crop stacks the 2×2 → 100×100 arrow vertically.
-- It's made by compositing an in-game render (code-drawn pieces at high res) with a perspective transform and particles. No AI art is needed. The user can try an AI image tool for the backdrop if they want, but **never with CraftPix art** (not used here anyway).
+Three concepts, each made at all three sizes, are in `covers/` as `cover-<a|b|c>-<landscape|portrait|square>.png`. The user picks one for the listing.
+
+- **A, "the board that grows":** boards of 2×2, 3×3, 5×5, 8×8 and 13×13 step up and out of the frame, with the small ones on top. The 2×2 shows its winning pair. The logo sits top-left (landscape) or top-centre (portrait, square).
+- **B, "X vs the AI":** a big blue X on a blue half, facing a red O on a red half, split by a slanted edge. A glowing gold slash crosses out the O. It's the most minimal of the three and reads best at thumbnail size.
+- **C, "the AI's last stand":** a huge, nearly full 9×9 board, tilted. The AI's pieces at both ends of a row of four X's failed to stop it, because the fifth cell is open, glowing gold, with a ghost X waiting.
+
+**CrazyGames rules followed:**
+- The only text is the title, "TIC TAC TOE" over the "TILL THE AI LOSES" ribbon: no "2×2 → 100×100" pill, no "Play".
+- No border, icons or logos.
+- Every pixel is drawn as vectors at full size, so nothing is upscaled or blurry.
+- Each cover is a key visual, not a screenshot.
+- All nine were checked at about 300 px wide: the title and the main shape still read.
+
+**How they're made:**
+- The dev-only Cover scene (`src/scenes/Cover.js`) draws the game's own Classic pieces, Paper palette and Fredoka logo.
+- To regenerate one, open `/?capture=cover&concept=a&w=1920&h=1080&name=cover-a-landscape` on the dev server. The scene renders at exactly w×h, and the dev server saves the PNG to `covers/` (the `cover-capture` plugin in `vite.config.js`).
+- None of this is in `npm run build`: the scene is behind `import.meta.env.DEV` and the plugin only runs on the dev server.
+- No AI art was used, and no CraftPix art.
 
 ### 12.2 Preview videos (15–20 s, silent, 16:9 and 2:3)
 

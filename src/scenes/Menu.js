@@ -72,14 +72,14 @@ export class MenuScene extends Phaser.Scene {
     main.baseScale = 1;
     const half = Math.round((bw - 20) / 2);
     const lv = button(this, 0, 0, 'Levels', () => this.scene.start('Levels'), { width: half, color: 'blue', size: 28, icon: 'i_menuGrid' });
-    const st = button(this, 0, 0, 'Style', () => this.openStyle(), { width: half, color: 'yellow', size: 28 });
+    const st = button(this, 0, 0, 'Style', () => this.openStyle(), { width: half, color: 'yellow', size: 28, icon: 'i_palette' });
 
     // choose your opponent: applies from the next board (a board in progress keeps its own)
     const oppT = text(this, 0, 0, 'Choose your opponent', font(24, 15), '#ffffff', { fontStyle: '700' });
     // one rule everywhere (menu and Pause): a change applies from the next board you start; a board
     // in progress (Continue) keeps the opponent it started with
     const oppNote = text(this, 0, 0, ' ', font(18, 14), '#ffd23f', { wordWrap: { width: bw } });
-    const noteOpp = () => oppNote.setText(resume && s.run.mode && s.run.mode !== s.mode
+    const noteOpp = () => oppNote.active && oppNote.setText(resume && s.run.mode && s.run.mode !== s.mode
       ? `Applies from the next board (your ${size}×${size} in progress stays ${MODE_INFO[s.run.mode].name}).`
       : 'Applies from the next board you start.');
     const picker = modePicker(this, bw, () => s.mode, (m) => { s.mode = m; persist(); noteOpp(); }, { dark: true });
@@ -115,14 +115,21 @@ export class MenuScene extends Phaser.Scene {
       col.destroy();
       logo.setScale(Math.min(1, (W / 2 - 40) / 560));
       logo.setSize(560 * logo.scale, 170 * logo.scale);
-      const right = vstack(this, [main, [lv, st], oppT, picker, oppNote, bestT, profile], { gap: Math.round(gap * 0.6), hgap: 20 });
+      // the icon buttons stay in the top-right corner at every size, so the columns get the height
+      // under them; on the shortest screens the opponent note goes (Pause says the same) and the
+      // gaps tighten before anything shrinks below a readable size
+      const avail2 = H - (pad + ib + 2) - pad;
+      let right = null;
+      for (const [withNote, g2] of [[true, 0.45], [false, 0.45], [false, 0.28]]) {
+        if (right) { right.removeAll(false); right.destroy(); }
+        oppNote.setVisible(withNote);
+        right = vstack(this, withNote ? [main, [lv, st], oppT, picker, oppNote, bestT, profile] : [main, [lv, st], oppT, picker, bestT, profile], { gap: Math.round(gap * g2), hgap: 20 });
+        if (right.height <= avail2) break;
+      }
+      if (!oppNote.visible) oppNote.destroy();
       col = hstack(this, [vstack(this, [logo]), right], 40);
-      top = pad;
-      avail = H - 2 * pad;
-      // the right column now starts at the top: the sound buttons move to the free corner over the logo
-      gear.setPosition(pad + ib / 2, pad + ib / 2);
-      snd.setPosition(pad * 2 + ib * 1.5, pad + ib / 2);
-      mus.setPosition(pad * 3 + ib * 2.5, pad + ib / 2);
+      top = pad + ib + 2;
+      avail = H - top - pad;
     }
     const sc = Math.min(1, avail / col.height, (W - 24) / col.width);
     col.setScale(sc).setPosition(W / 2, top + avail / 2);

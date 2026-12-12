@@ -313,6 +313,19 @@ export function buildUiTextures(scene) {
     roundLine(g, 84, 46, 112, 82, 10, 0xffffff);
     roundLine(g, 112, 46, 84, 82, 10, 0xffffff);
   });
+  // Style button: a painter's palette outline with three paint dots and the thumb hole
+  bake(scene, 'i_palette', I, I, (g) => {
+    g.lineStyle(11, 0xffffff, 1);
+    g.beginPath();
+    g.arc(64, 64, 50, 0.55, Math.PI * 2 - 0.15, false);
+    g.strokePath();
+    g.beginPath();
+    g.arc(86, 82, 14, Math.PI * 1.15, Math.PI * 0.35, true);
+    g.strokePath();
+    g.fillStyle(0xffffff, 1);
+    for (const [x, y] of [[40, 52], [62, 34], [88, 42]]) g.fillCircle(x, y, 10);
+    g.fillCircle(44, 82, 10);
+  });
   bake(scene, 'i_gear', I, I, (g) => {
     g.fillStyle(0xffffff, 1);
     for (let i = 0; i < 8; i++) {

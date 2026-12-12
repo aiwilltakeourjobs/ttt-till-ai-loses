@@ -98,10 +98,21 @@ export class LevelsScene extends Phaser.Scene {
       });
       this.input.on('pointerup', () => { start = null; });
       this.input.on('wheel', (_p, _o, _dx, dy) => { cam.scrollY = Phaser.Math.Clamp(cam.scrollY + dy, 0, maxScroll); });
-      // a soft shade at the bottom edge: there is more below
+      // a soft shade at the bottom edge and a bobbing "more" cue while there is more below
       const fade = this.add.graphics().setScrollFactor(0).setDepth(9);
       fade.fillGradientStyle(0x000000, 0x000000, 0x000000, 0x000000, 0, 0, 0.35, 0.35);
       fade.fillRect(0, H - 40, W, 40);
+      const cue = this.add.container(W / 2, H - tap(26, 22)).setScrollFactor(0).setDepth(12);
+      const cueBg = this.add.graphics();
+      const cueT = text(this, 0, 0, '▼  More boards', font(18, 14), '#ffffff', { fontStyle: '700' });
+      const cw = cueT.width + 28, ch = cueT.height + 10;
+      cueBg.fillStyle(0x0b1020, 0.75);
+      cueBg.fillRoundedRect(-cw / 2, -ch / 2, cw, ch, ch / 2);
+      cue.add([cueBg, cueT]);
+      this.tweens.add({ targets: cue, y: cue.y - 6, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+      const syncCue = () => cue.setVisible(cam.scrollY < maxScroll - 20);
+      syncCue();
+      this.events.on('update', syncCue);
     }
     this.input.keyboard.once('keydown-ESC', () => this.scene.start('Menu'));
   }

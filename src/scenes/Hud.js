@@ -132,8 +132,11 @@ export class HudScene extends Phaser.Scene {
     this.undoBtn = iconButton(this, bx(1), r1, 'i_return', () => this.requestUndo(), { size: B, color: 'blue' });
     this.soundBtn = soundButton(this, bx(0), r1, B, () => this.toast('Sound is muted in the site settings'));
     // FREE / AD pills sit on the top-right corner of their button, never over its icon
-    this.hintBadge = this.badge(bx(2) + B * 0.36, r1 - B * 0.38).setScale(u);
-    this.undoBadge = this.badge(bx(1) + B * 0.36, r1 - B * 0.38).setScale(u);
+    // ...and never stick out above the header (phones make the pill text relatively big)
+    const pillHalf = (Math.max(13, 14.5 / (layout.k * u)) * 1.25 + 2) * u / 2;
+    const py = Math.max(r1 - B * 0.38, pillHalf + 3);
+    this.hintBadge = this.badge(bx(2) + B * 0.36, py).setScale(u);
+    this.undoBadge = this.badge(bx(1) + B * 0.36, py).setScale(u);
     this.bar.add([this.hintBtn, this.undoBtn, this.soundBtn, this.hintBadge, this.undoBadge]);
 
     // portrait with a pannable board: a strip under the board for the minimap, counter and zoom

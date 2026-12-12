@@ -17,6 +17,8 @@ export const layout = {
   ui: 1, // HUD scale: 1 on desktop, more when the canvas is shown small
   top: 76, bottom: 0, // HUD bar height / bottom control strip (portrait, big boards)
   view: { x: 0, y: 76, w: 1280, h: 644 }, // where the board shows
+  // a touch screen first (phones, tablets): "Tap a square"; mouse: "Click a square"
+  touch: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,
 };
 
 /** Game size for a CSS viewport of w x h. */

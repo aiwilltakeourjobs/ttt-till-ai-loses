@@ -6,9 +6,15 @@ import { layout, font } from '../layout.js';
 import { currentTheme, playerColor, hex, lighten } from '../theme.js';
 import { isMuted, isSiteMuted, toggleSound, sfx } from '../sound.js';
 import { getSave } from '../save.js';
-import { iconButton, text } from '../ui.js';
+import { iconButton, text, MODE_INFO } from '../ui.js';
 
 const WHO = { [PLAYER]: 'Your turn', [AI]: 'AI is thinking', [WILDCARD]: 'Wildcard is moving' };
+const END = {
+  win: ['You win!', 0x23a26d, '#7dffbf'],
+  lose: ['AI wins', 0xe2434b, '#ff9aa0'],
+  wild: ['Wildcard wins', 0x8e44ad, '#e2b8ff'],
+  draw: ['Draw', 0x4a5068, '#d5dcea'],
+};
 
 // Hud: everything drawn in screen space on top of the board.
 export class HudScene extends Phaser.Scene {
@@ -128,6 +134,10 @@ export class HudScene extends Phaser.Scene {
     this.mini = null;
     if (cfg.size >= 21) this.buildMinimap();
 
+    // wide landscape screens with a fixed board: turn and score on the free sides
+    this.sides = null;
+    if (!portrait && g.fixed && !this.titleMode) this.buildSides();
+
     // off-screen threat arrows
     this.arrowGfx = this.add.graphics();
     this.arrowZones = [];
@@ -138,9 +148,52 @@ export class HudScene extends Phaser.Scene {
       this.buildTitle();
       if (this.hintAgain) this.showTitleHint();
     }
+    this.banner = this.bannerHit = null;
     this.refresh();
+    // rebuilt after a rotation while the round-end banner was up: show it again
+    if (g.over && g.pendingResult) this.endBanner(g.endKind);
     // input reaches every scene (see Game.setupInput): never take taps from under an open overlay
     if (this.scene.isActive('Overlay')) this.scene.pause();
+  }
+
+  /** "You" on the left, the AI on the right: whose turn it is, and this session's score. */
+  buildSides() {
+    const g = this.game_, { width: W } = this.scale, u = layout.ui;
+    const v = layout.view;
+    const left = g.worldToScreen(-12, 0).x;
+    const space = left - v.x;
+    const pw = Math.min(space - 36 * u, 300 * u);
+    if (pw < 170 * u) return;
+    const score = this.registry.get('score') ?? { you: 0, ai: 0 };
+    const mode = MODE_INFO[g.mode] ?? MODE_INFO.medium;
+    const make = (x, who, name, sub, subColor, n) => {
+      const c = this.add.container(x, v.y + v.h / 2);
+      const ph = 300 * u;
+      const bg = this.add.graphics();
+      const ring = this.add.graphics();
+      const ps = Math.min(pw * 0.42, 110 * u);
+      const piece = this.add.image(0, -ph / 2 + 30 * u + ps / 2, who === PLAYER ? 'pX' : 'pO').setDisplaySize(ps, ps);
+      const nm = text(this, 0, piece.y + ps / 2 + 26 * u, name, font(Math.round(30 * u), 16), '#ffffff', { fontStyle: '700' });
+      const sb = text(this, 0, nm.y + 32 * u, sub, font(Math.round(20 * u), 14), subColor, { fontStyle: '700' });
+      const sc = text(this, 0, ph / 2 - 52 * u, String(n), font(Math.round(46 * u), 20), '#ffd23f', { fontStyle: '700' });
+      const lb = text(this, 0, ph / 2 - 20 * u, 'wins this session', font(Math.round(16 * u), 14), '#c9d2e3');
+      for (const t of [nm, sb, lb]) if (t.width > pw - 16) t.setScale((pw - 16) / t.width);
+      bg.fillStyle(0x0b1020, 0.55);
+      bg.fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 22 * u);
+      c.add([bg, ring, piece, nm, sb, sc, lb]);
+      c.scoreText = sc;
+      c.setRing = (on) => {
+        ring.clear();
+        if (on) ring.lineStyle(5 * u, playerColor(this.theme, who), 1).strokeRoundedRect(-pw / 2, -ph / 2, pw, ph, 22 * u);
+        c.setAlpha(on ? 1 : 0.7);
+      };
+      return c;
+    };
+    const lx = v.x + space / 2, rx = W - space / 2;
+    this.sides = {
+      [PLAYER]: make(lx, PLAYER, 'You', 'Player', hex(lighten(playerColor(this.theme, PLAYER), 0.4)), score.you),
+      [AI]: make(rx, AI, 'AI', mode.name, hex(lighten(mode.color, 0.35)), score.ai),
+    };
   }
 
   /** Keep the goal line inside its space (shrinks a long band name rather than overlapping). */
@@ -202,7 +255,7 @@ export class HudScene extends Phaser.Scene {
   showTitleHint() {
     if (!this.titleMode || this.hintLabel) return;
     const { width: W, height: H } = this.scale;
-    this.hintLabel = text(this, W / 2, H - Math.round(118 * layout.ui), 'Tap a square', font(34, 20), '#ffd23f', { fontStyle: '700', stroke: '#1d2536', strokeThickness: 8 });
+    this.hintLabel = text(this, W / 2, H - Math.round(118 * layout.ui), layout.touch ? 'Tap a square' : 'Click a square', font(34, 20), '#ffd23f', { fontStyle: '700', stroke: '#1d2536', strokeThickness: 8 });
     this.tweens.add({ targets: this.hintLabel, scale: 1.08, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
   }
 
@@ -224,12 +277,22 @@ export class HudScene extends Phaser.Scene {
     const g = this.game_;
     if (!g || !this.turnText) return;
     const who = g.current;
-    if (g.over) this.turnText.setText('').setColor('#ffffff');
-    else {
+    if (g.over) this.turnText.setText(END[g.endKind]?.[0] ?? '').setColor(END[g.endKind]?.[2] ?? '#ffffff');
+    else if (g.state === 'start') {
+      // input is not open yet (board appearing / intro): never claim "Your turn" before taps count
+      this.turnText.setText('Get ready…').setColor('#c9d2e3');
+      this.fitGoal();
+    } else {
       const extra = g.movesLeft > 1 || (g.history.at(-1)?.u.extra && g.history.at(-1).p === who) ? ' · bonus move!' : '';
       this.turnText.setText(WHO[who] + extra).setColor(hex(lighten(playerColor(this.theme, who), 0.55)));
       this.fitGoal();
       if (who !== PLAYER) this.animateDots(WHO[who]);
+    }
+    if (this.sides) {
+      const sc = this.registry.get('score') ?? { you: 0, ai: 0 };
+      this.sides[PLAYER].scoreText.setText(String(sc.you));
+      this.sides[AI].scoreText.setText(String(sc.ai));
+      for (const p of [PLAYER, AI]) this.sides[p].setRing(!g.over && g.state !== 'start' && who === p);
     }
     const cap = g.cfg.moveCap;
     const left = cap ? cap - g.made[PLAYER] : Infinity;
@@ -261,13 +324,70 @@ export class HudScene extends Phaser.Scene {
     });
   }
 
-  toast(msg) {
+  /** A tap during the AI's turn: the turn line shakes and a short note says why nothing happened. */
+  notYourTurn(msg) {
+    const t = this.turnText;
+    if (t && !this.tweens.isTweening(t)) {
+      const x0 = t.x;
+      this.tweens.add({ targets: t, x: x0 + 8 * layout.ui, duration: 45, yoyo: true, repeat: 3, onComplete: () => t.setX(x0) });
+    }
+    this.toast(msg, 1100);
+  }
+
+  // ------------------------------------------------------------ end of round
+
+  /** "You win!" / "AI wins" / "Draw" across the board, with "Tap to continue". */
+  endBanner(kind) {
+    const { width: W } = this.scale;
+    const v = layout.view;
+    const info = END[kind];
+    if (!info) return;
+    this.refresh();
+    this.clearBanner();
+    const u = layout.ui;
+    const c = this.add.container(W / 2, v.y + v.h / 2);
+    const title = text(this, 0, -14 * u, info[0], font(Math.round(64 * u), 30), '#ffffff', { fontStyle: '700', stroke: '#1d2536', strokeThickness: Math.round(8 * u) });
+    const sub = text(this, 0, 0, layout.touch ? 'Tap to continue' : 'Click to continue', font(Math.round(24 * u), 15), '#ffffff', { fontStyle: '700' });
+    const bw = Math.min(W, Math.max(title.width, sub.width) + 140 * u);
+    const bh = title.height + sub.height + 26 * u;
+    title.y = -bh / 2 + 12 * u + title.height / 2;
+    sub.y = title.y + title.height / 2 + 4 * u + sub.height / 2;
+    const bg = this.add.graphics();
+    // never over the winning line: at the top or bottom of the board area, away from it
+    const mid = this.game_.endLineMid;
+    if (mid) {
+      const sy = this.game_.worldToScreen(mid.x, mid.y).y;
+      const room = 18 * u + bh / 2;
+      c.y = sy < v.y + v.h / 2 ? v.y + v.h - room : v.y + room;
+    }
+    bg.fillStyle(0x000000, 0.25);
+    bg.fillRoundedRect(-bw / 2 + 4, -bh / 2 + 8, bw, bh, 22 * u);
+    bg.fillStyle(info[1], 0.96);
+    bg.fillRoundedRect(-bw / 2, -bh / 2, bw, bh, 22 * u);
+    c.add([bg, title, sub]);
+    c.setScale(0.6).setAlpha(0);
+    this.tweens.add({ targets: c, scale: 1, alpha: 1, duration: 260, delay: 250, ease: 'Back.out' });
+    this.tweens.add({ targets: sub, alpha: 0.55, duration: 600, yoyo: true, repeat: -1, delay: 700 });
+    // a tap anywhere (also on the banner itself) moves on; the board's own tap does the same
+    const hit = this.add.zone(0, 0, W, this.scale.height).setOrigin(0).setInteractive();
+    hit.on('pointerup', () => this.game_.showResult());
+    this.banner = c;
+    this.bannerHit = hit;
+  }
+
+  clearBanner() {
+    this.banner?.destroy();
+    this.bannerHit?.destroy();
+    this.banner = this.bannerHit = null;
+  }
+
+  toast(msg, ms = 2200) {
     const { width: W, height: H } = this.scale;
     this.toastText?.destroy();
     const t = text(this, W / 2, H - layout.bottom - 60 * layout.ui, msg, Math.round(22 * layout.ui), '#ffffff',
       { fontStyle: '600', backgroundColor: '#0b1020cc', padding: { x: 18, y: 10 }, wordWrap: { width: W - 60 } });
     this.toastText = t;
-    this.tweens.add({ targets: t, alpha: 0, delay: 2200, duration: 400, onComplete: () => t.destroy() });
+    this.tweens.add({ targets: t, alpha: 0, delay: ms, duration: 400, onComplete: () => t.destroy() });
   }
 
   // ------------------------------------------------------- rewarded helpers

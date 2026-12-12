@@ -91,7 +91,8 @@ export class OverlayScene extends Phaser.Scene {
     const g = this.game_;
     const oppT = text(this, 0, 0, 'Opponent', font(24, 15), '#2d3142', { fontStyle: '700' });
     const oppNote = text(this, 0, 0, ' ', font(18, 14), '#c0392b', { wordWrap: { width: bw } });
-    const note = () => oppNote.setText(s.mode !== g.mode ? `Applies from the next board (this one stays ${MODE_INFO[g.mode].name}).` : ' ');
+    // the same rule as the menu: a change applies from the next board you start
+    const note = () => oppNote.setText(s.mode !== g.mode ? `Applies from the next board (this one stays ${MODE_INFO[g.mode].name}).` : 'A change applies from the next board.');
     const picker = modePicker(this, bw, () => s.mode, (m) => { s.mode = m; persist(); note(); });
     note();
     const opp = vstack(this, [oppT, picker, oppNote], { gap: 8 });
@@ -229,11 +230,17 @@ export class OverlayScene extends Phaser.Scene {
         ? button(this, 0, 0, 'Play it again', () => this.go(r.level, false), { width: bw })
         : button(this, 0, 0, `Next: ${r.size + 1}×${r.size + 1}`, () => this.go(r.level + 1, true), { width: bw, icon: 'i_next' }));
     } else {
+      // a draw streak on Medium / Hard: Easy leaves more openings (the switch applies from the retry)
+      const offerEasy = r.end === 'draw' && r.draws >= 2 && r.mode !== 'easy';
       const tip = r.end === 'lose'
         ? r.losses >= 2 ? 'Tip: the hint button shows a strong move.' : 'Watch for its open lines and block early.'
-        : r.size === 3 ? 'Tip: start in a corner, then take the opposite corner.' : 'No penalty for a draw. Give it another go!';
+        : offerEasy ? `${r.draws} draws in a row. The Easy opponent leaves more openings: try this board on Easy?`
+          : r.size === 3 ? 'Tip: start in a corner, then take the opposite corner.' : 'No penalty for a draw. Give it another go!';
       info.push(head, text(this, 0, 0, tip, font(24, 15), '#4a5068', { wordWrap: { width: CW } }));
-      actions.push(button(this, 0, 0, 'Try again', () => this.go(r.level, false), { width: bw, color: r.end === 'lose' ? 'green' : 'blue' }));
+      if (offerEasy) {
+        actions.push(button(this, 0, 0, 'Try again on Easy', () => { getSave().mode = 'easy'; persist(); this.go(r.level, false); }, { width: bw, color: 'green' }));
+      }
+      actions.push(button(this, 0, 0, offerEasy ? `Try again on ${MODE_INFO[r.mode].name}` : 'Try again', () => this.go(r.level, false), { width: bw, color: r.end === 'lose' ? 'green' : 'blue' }));
       if (r.end === 'lose' && r.losses >= SKIP_AFTER_LOSSES && cg.adsAvailable && r.level < MAX_LEVEL) {
         this.skipBtn = button(this, 0, 0, '▶ Skip this board', () => this.skip(), { width: bw, color: 'yellow', size: 26 });
         actions.push(this.skipBtn);

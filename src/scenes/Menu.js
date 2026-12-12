@@ -4,7 +4,7 @@ import { MAX_LEVEL, sizeFor } from '../ai/index.js';
 import { getSave, persist, totalStars, hardWins } from '../save.js';
 import { THEMES, SKINS, themeUnlocked, themeGoal, skinUnlocked, currentTheme, currentSkin, buildBoardTextures, buildSwatch, bakePieceTex, hex } from '../theme.js';
 import { toggleMusic, musicOn, syncMusic } from '../sound.js';
-import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge, soundButton, settingsRows } from '../ui.js';
+import { button, card, hstack, iconButton, text, blocker, vstack, modePicker, hardBadge, soundButton, settingsRows, MODE_INFO } from '../ui.js';
 import { layout, updateLayout, tap, font } from '../layout.js';
 
 // Menu: for returning players. One big button back into play.
@@ -76,7 +76,14 @@ export class MenuScene extends Phaser.Scene {
 
     // choose your opponent: applies from the next board (a board in progress keeps its own)
     const oppT = text(this, 0, 0, 'Choose your opponent', font(24, 15), '#ffffff', { fontStyle: '700' });
-    const picker = modePicker(this, bw, () => s.mode, (m) => { s.mode = m; persist(); }, { dark: true });
+    // one rule everywhere (menu and Pause): a change applies from the next board you start; a board
+    // in progress (Continue) keeps the opponent it started with
+    const oppNote = text(this, 0, 0, ' ', font(18, 14), '#ffd23f', { wordWrap: { width: bw } });
+    const noteOpp = () => oppNote.setText(resume && s.run.mode && s.run.mode !== s.mode
+      ? `Applies from the next board (your ${size}×${size} in progress stays ${MODE_INFO[s.run.mode].name}).`
+      : 'Applies from the next board you start.');
+    const picker = modePicker(this, bw, () => s.mode, (m) => { s.mode = m; persist(); noteOpp(); }, { dark: true });
+    noteOpp();
 
     const best = s.best > 0 ? `Biggest board conquered: ${s.best + 1}×${s.best + 1}` : 'Conquer every board from 2×2 to 100×100';
     const bestT = text(this, 0, 0, best, font(26, 15), '#ffffff', { wordWrap: { width: W - 60 } });
@@ -99,7 +106,7 @@ export class MenuScene extends Phaser.Scene {
 
     // everything in one column, centred in the space under the icon buttons
     const gap = Math.round(22 * Math.min(layout.ui, 1.3));
-    let col = vstack(this, [logo, layout.portrait ? 40 : 10, main, [lv, st], 4, oppT, picker, 4, bestT, profile], { gap, hgap: 20 });
+    let col = vstack(this, [logo, layout.portrait ? 40 : 10, main, [lv, st], 4, oppT, picker, oppNote, bestT, profile], { gap, hgap: 20 });
     let top = pad + ib + 10;
     let avail = H - top - pad;
     if (col.height > avail && !layout.portrait) {
@@ -108,7 +115,7 @@ export class MenuScene extends Phaser.Scene {
       col.destroy();
       logo.setScale(Math.min(1, (W / 2 - 40) / 560));
       logo.setSize(560 * logo.scale, 170 * logo.scale);
-      const right = vstack(this, [main, [lv, st], oppT, picker, bestT, profile], { gap: Math.round(gap * 0.6), hgap: 20 });
+      const right = vstack(this, [main, [lv, st], oppT, picker, oppNote, bestT, profile], { gap: Math.round(gap * 0.6), hgap: 20 });
       col = hstack(this, [vstack(this, [logo]), right], 40);
       top = pad;
       avail = H - 2 * pad;

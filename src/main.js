@@ -3,9 +3,10 @@
 // Scenes: Boot -> Preload -> (first visit) Game level 1 as the title screen
 //                            (returning)   Menu -> Game / Levels
 // Game is the board (world camera). Hud runs on top of it (buttons, arrows,
-// minimap) and Overlay on top of that (pause, results, intro cards). Phaser
-// stops input at the top scene that hits something, so a tap on a button never
-// also places a piece.
+// minimap) and Overlay on top of that (pause, results, intro cards). Every
+// active scene gets the pointer (global top-only is off, see Game.setupInput);
+// the board ignores presses on HUD objects, and Game is paused under Overlay,
+// so a tap on a button never also places a piece.
 //   cg.loadingStart/Stop   Preload
 //   cg.gameplayStart/Stop  Game (start, resume after overlays) / Overlay, Menu, Levels
 //   midgame ad             Overlay result panel: Next / Retry (from level 5, not after draws)
@@ -42,7 +43,8 @@ async function boot() {
       height: HEIGHT,
     },
     render: { antialias: true, roundPixels: false },
-    input: { activePointers: 3 },
+    // capture Space and the arrow keys so they move the cursor instead of scrolling the host page
+    input: { activePointers: 3, keyboard: { capture: [32, 37, 38, 39, 40] } },
     scene: [BootScene, PreloadScene, MenuScene, LevelsScene, GameScene, HudScene, OverlayScene],
   });
   initSound(game);

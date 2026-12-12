@@ -193,8 +193,9 @@ function buildBoard(level, size, twists, seed) {
       if (i < 0) break;
       const x = i % size, y = (i / size) | 0;
       if (Math.abs(x - c) < 7 && Math.abs(y - c) < 7) { k--; continue; }
-      const j2 = y * size + Math.min(size - 1, x + 2);
-      if (j2 === i || !free(j2)) continue;
+      // always exactly two cells apart: go left when there is no room on the right
+      const j2 = y * size + (x + 2 < size ? x + 2 : x - 2);
+      if (!free(j2)) { k--; continue; }
       place(b, i, 1);
       place(b, j2, 2);
     }

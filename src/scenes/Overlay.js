@@ -14,6 +14,7 @@ const TWISTS = {
   surge: { tex: 'surge', title: 'Surge', line: 'Land on a lightning tile to place again right away.' },
   fading: { tex: 'crack', title: 'Fading Ink', line: 'Keep too many pieces and your oldest one fades away. The cracked one goes next.' },
   stars: { tex: 'star', title: 'Star Stones', line: 'Stars count as part of everyone\'s line. Grab them first!' },
+  outposts: { tex: 'pX', title: 'Outposts', line: 'Some X and O pieces start on the board, on tinted squares. They count as normal.' },
 };
 
 // Overlay: modal panels on top of Game + Hud. Game pauses while one is open
@@ -57,7 +58,7 @@ export class OverlayScene extends Phaser.Scene {
     const s = getSave();
     const y0 = H / 2 - 150;
     this.buttons.push(button(this, W / 2, y0, 'Resume', () => this.close(), { width: 360 }));
-    this.buttons.push(button(this, W / 2, y0 + 88, 'Restart board', () => this.game_.restartAt(this.game_.level, { attempt: this.game_.attemptHere }), { width: 360, color: 'blue' }));
+    this.buttons.push(button(this, W / 2, y0 + 88, 'Restart board', () => this.restartBoard(), { width: 360, color: 'blue' }));
     this.buttons.push(button(this, W / 2 - 92, y0 + 176, 'Levels', () => this.goScene('Levels'), { width: 176, color: 'grey', size: 26 }));
     this.buttons.push(button(this, W / 2 + 92, y0 + 176, 'Menu', () => this.goScene('Menu'), { width: 176, color: 'grey', size: 26 }));
 
@@ -81,6 +82,17 @@ export class OverlayScene extends Phaser.Scene {
     this.input.keyboard.once('keydown-P', () => this.close());
   }
 
+  /** Restart from pause: a fresh board, and it counts as a new attempt (no "first try" star). */
+  restartBoard() {
+    const s = getSave();
+    const g = this.game_;
+    s.run = null;
+    if (g.level === s.next) s.attempt++;
+    persist();
+    this.scene.stop();
+    g.restartAt(g.level, { attempt: (g.attemptHere ?? 0) + 1 });
+  }
+
   goScene(key) {
     this.scene.stop('Hud');
     this.scene.stop('Game');
@@ -101,8 +113,9 @@ export class OverlayScene extends Phaser.Scene {
       const y = H / 2 - h / 2 + 140 + k * 120;
       const icon = this.add.image(W / 2 - 230, y, tw.tex).setDisplaySize(84, 84);
       this.tweens.add({ targets: icon, scale: icon.scale * 1.12, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
-      text(this, W / 2 - 160, y - 22, tw.title, 30, '#2d3142', { fontStyle: '700' }).setOrigin(0, 0.5);
-      text(this, W / 2 - 160, y + 18, tw.line, 20, '#4a5068', { wordWrap: { width: 420 }, align: 'left' }).setOrigin(0, 0.5);
+      text(this, W / 2 - 160, y - 24, tw.title, 30, '#2d3142', { fontStyle: '700' }).setOrigin(0, 0.5);
+      // top-anchored under the title, so a longer description grows downwards instead of overlapping it
+      text(this, W / 2 - 160, y - 4, tw.line, 20, '#4a5068', { wordWrap: { width: 440 }, align: 'left' }).setOrigin(0, 0);
     });
     const go = () => this.close();
     this.buttons.push(button(this, W / 2, H / 2 + h / 2 - 50, 'Got it!', go, { width: 260 }));
@@ -195,9 +208,12 @@ export class OverlayScene extends Phaser.Scene {
     const s = getSave();
     const r = this.data_;
     markSkipped(r.level);
-    s.next = Math.min(MAX_LEVEL, r.level + 1);
-    s.lossStreak = 0;
-    s.attempt = 0;
+    // skipping an older board must never move Continue backwards
+    if (r.level >= s.next) {
+      s.next = Math.min(MAX_LEVEL, r.level + 1);
+      s.lossStreak = 0;
+      s.attempt = 0;
+    }
     persist();
     this.scene.stop();
     this.game_.restartAt(r.level + 1, { grew: true });

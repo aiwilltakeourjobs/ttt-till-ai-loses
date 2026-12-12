@@ -2,7 +2,7 @@
 // Checks: rules + twists, immediate wins, blocks, perfect play on 3x3 / 4x4, speed on 100x100.
 
 import {
-  createBoard, cloneBoard, place, applyMove, undoMove, resolveLanding, checkWinAt, canLand, rng32,
+  createBoard, cloneBoard, place, applyMove, undoMove, resolveLanding, checkWinAt, winningLine, canLand, rng32,
   EMPTY, ROCK, STAR, T_BOMB, T_SURGE, T_DOWN, T_RIGHT,
   chooseMove, DIFFICULTY, levelConfig, playGame,
 } from '../../src/ai/index.js';
@@ -13,6 +13,24 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
 };
 const SKILLS = Object.keys(DIFFICULTY);
+
+// ---------------------------------------------------------------- outposts
+{
+  let bad = 0, pairs = 0;
+  for (let level = 20; level <= 99; level++) {
+    const cfg = levelConfig(level, 1), b = cfg.board, n = cfg.size;
+    const xs = [], os = [];
+    b.cells.forEach((v, i) => (v === 1 ? xs.push(i) : v === 2 ? os.push(i) : 0));
+    if (xs.length !== os.length) bad++;
+    for (const i of xs) {
+      const x = i % n;
+      const ok = (x + 2 < n && b.cells[i + 2] === 2) || (x - 2 >= 0 && b.cells[i - 2] === 2);
+      if (!ok) bad++;
+      pairs++;
+    }
+  }
+  check('outposts: every X outpost has its O exactly two cells away (levels 20-99)', bad === 0 && pairs > 0, `${pairs} pairs`);
+}
 
 // ---------------------------------------------------------------- rules / twists
 {
@@ -45,6 +63,18 @@ const SKILLS = Object.keys(DIFFICULTY);
   for (const i of [0, 1, 2, 3]) place(w, i, 1);
   const uw = applyMove(w, 1, 4, RW);
   check('fading ink: a win counts before your oldest piece fades', uw.won === true);
+
+  // review repro: decay 4, K 4; the winning 5th piece must not fade the line's first piece
+  const wf = createBoard(9);
+  const RF = { winLength: 4, players: [1, 2], decay: 4 };
+  for (const i of [0, 1, 2, 40]) applyMove(wf, 1, i, RF);
+  const before5 = cloneBoard(wf);
+  const uf = applyMove(wf, 1, 3, RF);
+  check('fading ink: a winning move keeps its whole line', uf.won && wf.cells[0] === 1 && uf.removed.length === 0
+    && winningLine(wf, 3, 1, 4)?.length >= 4);
+  undoMove(wf, uf);
+  check('fading ink: undo of a winning move restores the board', wf.cells.join() === before5.cells.join()
+    && JSON.stringify(wf.order) === JSON.stringify(before5.order));
 
   const s = createBoard(7);
   place(s, 0, 1); place(s, 1, STAR); place(s, 2, 1);

@@ -110,7 +110,7 @@ export function winningLine(b, i, p, K) {
 /**
  * Place a piece for player p at click cell `click`.
  * Order of effects: land -> check win -> bomb -> Fading Ink.
- * (So a win is decided before your own oldest piece fades.)
+ * (So a win is decided first, and a winning move never fades a piece.)
  * Returns an undo record { land, won, extra, removed, ... } or null if illegal.
  * rules: { winLength, decay }  decay = max pieces per player (Fading Ink), 0/undefined = off.
  */
@@ -138,7 +138,8 @@ export function applyMove(b, p, click, rules) {
     b.tiles[land] = T_PLAIN;
     u.extra = true;
   }
-  if (rules.decay && b.order[p].length > rules.decay) removePiece(b, b.order[p][0], u);
+  // a winning move ends the game, so its line must stay whole: no fade on a win
+  if (rules.decay && !u.won && b.order[p].length > rules.decay) removePiece(b, b.order[p][0], u);
   return u;
 }
 

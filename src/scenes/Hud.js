@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import cg from '@cg';
 import { PLAYER, AI, WILDCARD } from '../ai/index.js';
-import { TOP_BAR, CELL } from '../config.js';
+import { CELL, layout } from '../config.js';
 import { currentTheme, playerColor, hex, lighten } from '../theme.js';
 import { isMuted, isSiteMuted, toggleSound, sfx } from '../sound.js';
 import { getSave } from '../save.js';
@@ -28,41 +28,48 @@ export class HudScene extends Phaser.Scene {
     this.theme = t;
     this.busy = false;
 
-    // top bar
+    // top bar: fully opaque, and its background takes taps itself so a near-miss on a
+    // button never reaches the board underneath. On touch it scales with layout.ui.
+    const u = layout.ui, T = layout.top, B = Math.round(54 * u), pad = Math.round(14 * u);
     this.bar = this.add.container(0, 0);
     const bg = this.add.graphics();
-    bg.fillStyle(0x0b1020, 0.86);
-    bg.fillRect(0, 0, W, TOP_BAR);
-    this.bar.add(bg);
-    this.bar.add(iconButton(this, 44, TOP_BAR / 2, 'i_pause', () => g.openOverlay('pause'), { size: 54 }));
+    bg.fillStyle(0x0b1020, 1);
+    bg.fillRect(0, 0, W, T);
+    this.swallow = this.add.zone(0, 0, W, T).setOrigin(0).setInteractive();
+    this.bar.add([bg, this.swallow]);
+    const bx = (k) => W - pad - B / 2 - k * (B + Math.round(10 * u)); // k-th button from the right
+    this.bar.add(iconButton(this, pad + B / 2, T / 2, 'i_pause', () => g.openOverlay('pause'), { size: B }));
     const cfg = g.cfg;
-    this.title = text(this, 86, 26, `${cfg.size}×${cfg.size}`, 30, '#ffffff', { fontStyle: '700' }).setOrigin(0, 0.5);
+    const tx = pad * 2 + B;
+    this.title = text(this, tx, T / 2 - 14 * u, `${cfg.size}×${cfg.size}`, Math.round(30 * u), '#ffffff', { fontStyle: '700' }).setOrigin(0, 0.5);
     const sub = cfg.boss ? `Boss board · AI goes first` : cfg.band === 'Classic' ? `Board ${cfg.level}` : `Board ${cfg.level} · ${cfg.band}`;
-    this.sub = text(this, 86, 54, sub, 17, cfg.boss ? '#ffd23f' : '#c9d2e3').setOrigin(0, 0.5);
-    if (cfg.boss) this.bar.add(this.add.image(this.title.x + this.title.width + 22, 26, 'i_crown').setDisplaySize(30, 30).setTint(0xffd23f));
+    this.sub = text(this, tx, T / 2 + 14 * u, sub, Math.round(18 * u), cfg.boss ? '#ffd23f' : '#d5dcea').setOrigin(0, 0.5);
+    if (cfg.boss) this.bar.add(this.add.image(this.title.x + this.title.width + 20 * u, this.title.y, 'i_crown').setDisplaySize(30 * u, 30 * u).setTint(0xffd23f));
     this.bar.add([this.title, this.sub]);
 
-    // goal: "4 in a row" with mini pieces
-    const gx = W / 2;
-    this.goal = text(this, gx, 24, `Get ${cfg.winLength} in a row`, 22, '#ffffff', { fontStyle: '700' });
-    this.turnText = text(this, gx, 54, '', 18, '#ffffff');
+    // goal and whose turn it is, centred between the left block and the buttons
+    const leftEnd = Math.max(this.title.x + this.title.width, this.sub.x + this.sub.width) + 16;
+    const rightStart = bx(2) - B / 2 - 16;
+    const gx = Math.max(W / 2, (leftEnd + rightStart) / 2);
+    this.goal = text(this, gx, T / 2 - 13 * u, `Get ${cfg.winLength} in a row`, Math.round(22 * u), '#ffffff', { fontStyle: '700' });
+    this.turnText = text(this, gx, T / 2 + 15 * u, '', Math.round(19 * u), '#ffffff', { fontStyle: '600' });
     this.bar.add([this.goal, this.turnText]);
 
     // right side: hint, undo, sound
-    this.hintBtn = iconButton(this, W - 172, TOP_BAR / 2, 'i_question', () => this.requestHint(), { size: 54, color: 'yellow' });
-    this.undoBtn = iconButton(this, W - 108, TOP_BAR / 2, 'i_return', () => this.requestUndo(), { size: 54, color: 'blue' });
-    this.soundBtn = iconButton(this, W - 44, TOP_BAR / 2, 'i_audioOn', () => {
+    this.hintBtn = iconButton(this, bx(2), T / 2, 'i_question', () => this.requestHint(), { size: B, color: 'yellow' });
+    this.undoBtn = iconButton(this, bx(1), T / 2, 'i_return', () => this.requestUndo(), { size: B, color: 'blue' });
+    this.soundBtn = iconButton(this, bx(0), T / 2, 'i_audioOn', () => {
       toggleSound();
       this.refreshSound();
-    }, { size: 54 });
-    this.hintBadge = this.badge(W - 172, TOP_BAR - 6);
-    this.undoBadge = this.badge(W - 108, TOP_BAR - 6);
+    }, { size: B });
+    this.hintBadge = this.badge(bx(2), T / 2 + B / 2 - 2).setScale(u);
+    this.undoBadge = this.badge(bx(1), T / 2 + B / 2 - 2).setScale(u);
     this.bar.add([this.hintBtn, this.undoBtn, this.soundBtn, this.hintBadge, this.undoBadge]);
     this.refreshSound();
     this.time.addEvent({ delay: 400, loop: true, callback: () => this.refreshSound() });
 
     // move counter (shows near the cap)
-    this.counter = this.add.container(gx, TOP_BAR + 26).setVisible(false);
+    this.counter = this.add.container(W / 2, layout.top + 26 * u).setVisible(false).setScale(u);
     const cbg = this.add.graphics();
     cbg.fillStyle(0x0b1020, 0.6);
     cbg.fillRoundedRect(-120, -18, 240, 36, 18);
@@ -71,7 +78,8 @@ export class HudScene extends Phaser.Scene {
 
     // fit / zoom button for big boards
     if (!g.fixed) {
-      this.fitBtn = iconButton(this, W - 44, H - 44, 'i_zoomDefault', () => g.toggleFit(), { size: 58 });
+      const fb = Math.round(58 * layout.ui);
+      this.fitBtn = iconButton(this, W - 14 - fb / 2, H - 14 - fb / 2, 'i_zoomDefault', () => g.toggleFit(), { size: fb });
     }
 
     // minimap
@@ -116,6 +124,7 @@ export class HudScene extends Phaser.Scene {
   buildTitle() {
     const { width: W, height: H } = this.scale;
     this.bar.setVisible(false);
+    this.swallow.disableInteractive();
     this.logo = this.add.container(W / 2, 0);
     const big = text(this, 0, 92, 'TIC TAC TOE', 76, '#ffffff', { fontStyle: '700', stroke: '#1d2536', strokeThickness: 10 });
     const rib = this.add.graphics();
@@ -145,6 +154,7 @@ export class HudScene extends Phaser.Scene {
     for (const t of [this.hintLabel, this.tagline]) if (t) this.tweens.add({ targets: t, alpha: 0, duration: 300, onComplete: () => t.destroy() });
     this.hintLabel = null;
     this.bar.setVisible(true).setAlpha(0);
+    this.swallow.setInteractive();
     this.tweens.add({ targets: this.bar, alpha: 1, duration: 400, delay: 250 });
   }
 
@@ -216,14 +226,25 @@ export class HudScene extends Phaser.Scene {
       return;
     }
     if (!cg.adsAvailable) return this.toast('No ad available right now');
+    // lock the board until the ad settles: no moves, keys or overlays meanwhile
     this.busy = true;
+    g.adPending = true;
+    const token = g.runToken;
     this.refresh();
-    const ok = await cg.rewardedAd(this.adHooks());
-    this.busy = false;
-    if (ok) {
+    let ok = false;
+    try {
+      ok = await cg.rewardedAd(this.adHooks());
+    } finally {
+      this.busy = false;
+      if (g.runToken === token) g.adPending = false;
+    }
+    // grant only if it is still the same board, running, and the help still applies
+    const same = g.runToken === token && g.sys.isActive() && !g.over && this.sys.isActive();
+    if (!same) return;
+    if (ok && (kind === 'undo' ? g.canUndo() : g.canHint())) {
       kind === 'undo' ? g.undo() : g.hint();
       sfx(this, 'star', { volume: 0.5 });
-    } else this.toast('No ad available right now, so no reward this time');
+    } else if (!ok) this.toast('No ad available right now, so no reward this time');
     this.refresh();
   }
 
@@ -280,7 +301,7 @@ export class HudScene extends Phaser.Scene {
       }
     }
     const { width: W, height: H } = this.scale;
-    const a = g.screenToWorld(0, TOP_BAR), c = g.screenToWorld(W, H);
+    const a = g.screenToWorld(0, layout.top), c = g.screenToWorld(W, H);
     const s = m.s / g.world;
     this.miniView.clear();
     this.miniView.lineStyle(2, 0xffffff, 0.95);
@@ -310,14 +331,15 @@ export class HudScene extends Phaser.Scene {
     for (const z of this.arrowZones) z.setVisible(false);
     if (g.fixed || g.over || !getSave().settings.threatArrows) return;
     const { width: W, height: H } = this.scale;
-    const L = 40, R = W - 40, T = TOP_BAR + 40, B = H - 40;
+    const m = 40 * layout.ui;
+    const L = m, R = W - m, T = layout.top + m, B = H - m;
     let used = 0;
     for (const th of g.threats) {
       const c = g.cellXY(th.cell);
       const s = g.worldToScreen(c.x, c.y);
       const half = (CELL * g.cameras.main.zoom) / 2;
-      if (s.x > -half && s.x < W + half && s.y > TOP_BAR - half && s.y < H + half) continue; // visible
-      const cx = W / 2, cy = (TOP_BAR + H) / 2;
+      if (s.x > -half && s.x < W + half && s.y > layout.top - half && s.y < H + half) continue; // visible
+      const cx = W / 2, cy = (layout.top + H) / 2;
       const ang = Math.atan2(s.y - cy, s.x - cx);
       // project to the inner rectangle
       const kx = Math.cos(ang) > 0 ? (R - cx) / Math.cos(ang) : (L - cx) / Math.cos(ang);
@@ -326,15 +348,16 @@ export class HudScene extends Phaser.Scene {
       const x = cx + Math.cos(ang) * k, y = cy + Math.sin(ang) * k;
       const col = playerColor(this.theme, th.p);
       gfx.fillStyle(0x0b1020, 0.7);
-      gfx.fillCircle(x, y, 22);
+      const r0 = 22 * layout.ui;
+      gfx.fillCircle(x, y, r0);
       gfx.fillStyle(col, 1);
-      const p = (a, r) => ({ x: x + Math.cos(ang + a) * r, y: y + Math.sin(ang + a) * r });
+      const p = (a, r) => ({ x: x + Math.cos(ang + a) * r * layout.ui, y: y + Math.sin(ang + a) * r * layout.ui });
       gfx.fillTriangle(p(0, 17).x, p(0, 17).y, p(2.5, 13).x, p(2.5, 13).y, p(-2.5, 13).x, p(-2.5, 13).y);
       gfx.lineStyle(3, col, 1);
-      gfx.strokeCircle(x, y, 22);
+      gfx.strokeCircle(x, y, r0);
       let z = this.arrowZones[used];
       if (!z) {
-        z = this.add.zone(0, 0, 50, 50).setInteractive({ useHandCursor: true });
+        z = this.add.zone(0, 0, 50 * layout.ui, 50 * layout.ui).setInteractive({ useHandCursor: true });
         z.on('pointerup', () => z.target && g.flyTo(z.target.x, z.target.y, Math.max(g.cameras.main.zoom, g.defaultZoom), 360));
         this.arrowZones.push(z);
       }

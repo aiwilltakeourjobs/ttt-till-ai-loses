@@ -40,7 +40,8 @@ export class MenuScene extends Phaser.Scene {
     const size = sizeFor(next);
     const resume = s.run && s.run.level === next;
     const label = resume ? `Continue ${size}×${size}` : s.best >= MAX_LEVEL ? 'Play 100×100 again' : `Play ${size}×${size}`;
-    const play = () => this.scene.start('Game', { level: next, resume });
+    this.styleOpen = false;
+    const play = () => !this.styleOpen && this.scene.start('Game', { level: next, resume });
     const main = button(this, W / 2, 340, label, play, { width: 440, height: 92, size: 40, icon: 'i_next' });
     this.tweens.add({ targets: main, scale: 1.04, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     main.baseScale = 1;
@@ -55,8 +56,8 @@ export class MenuScene extends Phaser.Scene {
     snd.setEnabled(!isSiteMuted());
     const mus = iconButton(this, W - 108, 44, musicOn() ? 'i_musicOn' : 'i_musicOff', () => { toggleMusic(); mus.setIcon(musicOn() ? 'i_musicOn' : 'i_musicOff'); }, { size: 54 });
 
-    this.input.keyboard.once('keydown-ENTER', play);
-    this.input.keyboard.once('keydown-SPACE', play);
+    this.input.keyboard.on('keydown-ENTER', play);
+    this.input.keyboard.on('keydown-SPACE', play);
     if (cg.env !== 'crazygames') window.cgDebug = { ...window.cgDebug, scene: this };
   }
 
@@ -71,6 +72,8 @@ export class MenuScene extends Phaser.Scene {
   }
 
   openStyle() {
+    if (this.styleOpen) return;
+    this.styleOpen = true;
     const { width: W, height: H } = this.scale;
     const layer = this.add.container(0, 0);
     layer.add(blocker(this, 0.6));

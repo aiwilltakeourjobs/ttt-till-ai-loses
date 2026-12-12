@@ -23,7 +23,9 @@ npm run build      # dist/ + release/ttt-till-ai-loses-0.1.0.zip, with the uploa
 
 **Scenes.** `Boot` (font) → `Preload` (assets, baked board textures) → first visit: `Game` on the 2×2 title board; later: `Menu`. `Game` runs the board and camera, `Hud` sits on top (top bar, threat arrows, minimap), `Overlay` shows pause, twist cards and results. `Levels` is the board picker.
 
-**Ads.** Midgame only on Next/Retry from board 5 on, never after a draw; `src/cg.js` keeps at least 3 minutes between them. Rewarded: undo and hint from board 11 on (free once per board before that) and "Skip this board" after 4 losses in a row. No reward if the ad fails.
+**Saves.** Every field is type-checked on load and falls back to its default; a saved board in progress is replayed only if its generator version (`RUN_GEN` in `Game.js`) matches and every move is legal. Bump `RUN_GEN` whenever `levelConfig()` would build a different board.
+
+**Ads.** Midgame only on Next/Retry from board 5 on, never after a draw; `src/cg.js` keeps at least 3 minutes between them. Rewarded: undo and hint from board 11 on (free once per board before that) and "Skip this board" after 4 losses in a row. No reward if the ad fails; the board is locked while a rewarded ad runs.
 
 **Debug (off CrazyGames only).** In the browser console: `cgDebug.goto(41)` jumps to a board, `cgDebug.winLevel()` wins the current one, `cgDebug.state()` prints the board state.
 

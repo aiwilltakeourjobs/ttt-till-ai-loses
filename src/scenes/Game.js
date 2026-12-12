@@ -1,11 +1,11 @@
 import Phaser from 'phaser';
 import cg from '@cg';
 import {
-  levelConfig, applyMove, undoMove, chooseMove, resolveLanding, canLand, winningLine, checkWinAt, ddaSkill,
+  levelConfig, applyMove, undoMove, cloneBoard, chooseMove, resolveLanding, canLand, winningLine, checkWinAt, ddaSkill,
   hasEmpty, PLAYER, AI, WILDCARD, EMPTY, ROCK, STAR, T_PLAIN, T_BOMB, T_SURGE, T_DOWN, T_UP, T_LEFT, T_RIGHT, MAX_LEVEL,
 } from '../ai/index.js';
 import {
-  CELL, TOP_BAR, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
+  CELL, layout, updateLayout, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
 } from '../config.js';
 import { getSave, persist, setStars } from '../save.js';
 import { currentTheme, playerColor, hex } from '../theme.js';
@@ -13,6 +13,8 @@ import { sfx, haptic, duckMusic } from '../sound.js';
 import { text } from '../ui.js';
 
 const PIECE_TEX = { 1: 'pX', 2: 'pO', 3: 'pW' };
+// Bump when levelConfig() would build a different board for the same level: old saved runs are then dropped.
+const RUN_GEN = 2;
 const ARROW_ANGLE = { [T_DOWN]: 90, [T_UP]: -90, [T_LEFT]: 180, [T_RIGHT]: 0 };
 const ARROW_STEP = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
 const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, piece: 5, mark: 6, ghost: 7, fx: 8 };
@@ -36,6 +38,8 @@ export class GameScene extends Phaser.Scene {
 
   create() {
     const s = getSave();
+    this.adPending = false;
+    this.runToken = (this.runToken | 0) + 1; // changes on every (re)start; stale ad callbacks check it
     this.theme = currentTheme();
     this.cfg = levelConfig(this.level, 1);
     this.board = this.cfg.board;
@@ -66,6 +70,7 @@ export class GameScene extends Phaser.Scene {
     this.startTime = this.time.now;
 
     this.drawBoard();
+    updateLayout(this, cg.isMobile);
     this.setupCamera();
     this.setupInput();
     this.fx = {
@@ -79,6 +84,13 @@ export class GameScene extends Phaser.Scene {
     this.hud = this.scene.get('Hud');
     this.overlay = this.scene.get('Overlay');
 
+    if (this.resume && !this.runIsValid(s.run)) {
+      // a broken or outdated saved run: start the board fresh instead of crashing
+      console.warn('[save] dropping a saved run that does not fit this board');
+      s.run = null;
+      persist();
+      this.resume = false;
+    }
     if (this.resume) this.replay(s.run);
     else this.levelIntroFx();
 
@@ -89,6 +101,7 @@ export class GameScene extends Phaser.Scene {
 
     // Twist intro card on the first board that has a twist the player hasn't seen.
     const unseen = this.cfg.twists.filter((t) => t !== 'scatter' && !s.seenIntros.includes(t));
+    if (this.outposts.size && !s.seenIntros.includes('outposts')) unseen.push('outposts');
     this.time.delayedCall(this.grew ? 900 : 150, () => {
       if (unseen.length && !this.resume) {
         s.seenIntros.push(...unseen);
@@ -143,13 +156,29 @@ export class GameScene extends Phaser.Scene {
 
   drawBoard() {
     const t = this.theme, W = this.world;
+    // pieces the generator put down before move 1 (big boards): drawn with a marker
+    this.outposts = new Map();
+    this.board.cells.forEach((v, i) => (v === PLAYER || v === AI) && this.outposts.set(i, v));
     this.cameras.main.setBackgroundColor(hex(t.table));
     const g = this.add.graphics().setDepth(D.board);
     g.fillStyle(0x000000, 0.25);
     g.fillRoundedRect(-14, -8, W + 28, W + 30, 22);
     g.fillStyle(t.major, 1);
     g.fillRoundedRect(-12, -12, W + 24, W + 24, 20);
-    this.add.tileSprite(0, 0, W, W, 'cell').setOrigin(0).setDepth(D.grid);
+    if (this.renderer.type === Phaser.WEBGL) {
+      this.add.tileSprite(0, 0, W, W, 'cell').setOrigin(0).setDepth(D.grid);
+    } else {
+      // Canvas fallback: a TileSprite would allocate a world-sized canvas (6400x6400 on 100x100),
+      // so draw the same look with plain rectangles instead
+      const grid = this.add.graphics().setDepth(D.grid);
+      grid.fillStyle(t.board, 1);
+      grid.fillRect(0, 0, W, W);
+      grid.fillStyle(t.line, 1);
+      for (let k = 1; k <= this.n; k++) {
+        grid.fillRect(k * CELL - 2, 0, 2, W);
+        grid.fillRect(0, k * CELL - 2, W, 2);
+      }
+    }
     if (this.n >= 16) {
       const m = this.add.graphics().setDepth(D.grid);
       m.fillStyle(t.major, 0.9);
@@ -192,6 +221,13 @@ export class GameScene extends Phaser.Scene {
       img = this.add.image(x, y, 'star').setDisplaySize(CELL, CELL).setDepth(D.stone);
       this.tweens.add({ targets: img, angle: { from: -6, to: 6 }, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     } else img = this.add.image(x, y, PIECE_TEX[v]).setDisplaySize(CELL, CELL).setDepth(D.piece);
+    if (this.outposts?.get(i) === v) {
+      // outpost marker: a soft tile in the owner's colour, gone together with the piece
+      const mark = this.add.image(x, y, 'fill').setDisplaySize(CELL * 0.94, CELL * 0.94)
+        .setTint(playerColor(this.theme, v)).setAlpha(0.22).setDepth(D.tile);
+      img.once('destroy', () => mark.destroy());
+      img.outpostMark = mark;
+    }
     img.cellValue = v;
     this.pieces.set(i, img);
     return img;
@@ -253,8 +289,8 @@ export class GameScene extends Phaser.Scene {
     const { width: W, height: H } = this.scale;
     const cam = this.cameras.main;
     this.VCX = W / 2;
-    this.VCY = TOP_BAR / 2 + H / 2; // centre of the area below the HUD bar
-    this.fitZoom = Math.min((W - 40) / (this.world + 24), (H - TOP_BAR - 30) / (this.world + 24));
+    this.VCY = layout.top / 2 + H / 2; // centre of the area below the HUD bar
+    this.fitZoom = Math.min((W - 40) / (this.world + 24), (H - layout.top - 30) / (this.world + 24));
     this.fixed = this.n <= FIXED_CAMERA_MAX;
     if (this.fixed) {
       this.minZoom = this.maxZoom = Math.min(this.fitZoom, 150 / CELL);
@@ -296,7 +332,7 @@ export class GameScene extends Phaser.Scene {
   clampView() {
     const cam = this.cameras.main, { width: W, height: H } = this.scale;
     const c = this.viewCenter();
-    const viewW = W / cam.zoom, viewH = (H - TOP_BAR) / cam.zoom;
+    const viewW = W / cam.zoom, viewH = (H - layout.top) / cam.zoom;
     const cx = viewW >= this.world ? this.world / 2 : Phaser.Math.Clamp(c.x, viewW / 2 - CELL, this.world - viewW / 2 + CELL);
     const cy = viewH >= this.world ? this.world / 2 : Phaser.Math.Clamp(c.y, viewH / 2 - CELL, this.world - viewH / 2 + CELL);
     cam.scrollX += cx - c.x;
@@ -363,12 +399,12 @@ export class GameScene extends Phaser.Scene {
     const margin = 90;
     const allIn = pts.every((p) => {
       const s = this.worldToScreen(p.x, p.y);
-      return s.x > margin && s.x < W - margin && s.y > TOP_BAR + margin && s.y < H - margin;
+      return s.x > margin && s.x < W - margin && s.y > layout.top + margin && s.y < H - margin;
     });
     if (allIn) return;
     const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
     const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
-    const needZ = Math.min((W - 2 * margin) / (maxX - minX + CELL), (H - TOP_BAR - 2 * margin) / (maxY - minY + CELL));
+    const needZ = Math.min((W - 2 * margin) / (maxX - minX + CELL), (H - layout.top - 2 * margin) / (maxY - minY + CELL));
     this.flyTo((minX + maxX) / 2, (minY + maxY) / 2, Math.min(cam.zoom, needZ), 320);
   }
 
@@ -385,8 +421,17 @@ export class GameScene extends Phaser.Scene {
     this.pinch = null;
     this.vel = { x: 0, y: 0 };
     const inp = this.input;
+    // Phaser's global "top only" would also swallow the first board tap after a HUD tap
+    // (the pointer leaving a HUD object counts as handled on the next pointerdown, and
+    // touch has no moves in between). So every scene gets the pointer, and the board
+    // ignores presses that land on a HUD object instead (overHud).
+    inp.setGlobalTopOnly(false);
 
     inp.on('pointerdown', (p) => {
+      if (this.overHud(p)) {
+        this.drag = null;
+        return;
+      }
       const downs = [inp.pointer1, inp.pointer2].filter((q) => q && q.isDown);
       if (downs.length >= 2 && !this.fixed) {
         const [a, b] = downs;
@@ -454,6 +499,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   onKey(e) {
+    if (this.adPending) return;
     if (this.over && e.code !== 'Escape') return;
     const n = this.n;
     const k = e.code;
@@ -470,7 +516,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.fixed) {
         const s = this.worldToScreen(p.x, p.y);
         const { width: W, height: H } = this.scale;
-        if (s.x < 80 || s.x > W - 80 || s.y < TOP_BAR + 80 || s.y > H - 80) this.flyTo(p.x, p.y, undefined, 200);
+        if (s.x < 80 || s.x > W - 80 || s.y < layout.top + 80 || s.y > H - 80) this.flyTo(p.x, p.y, undefined, 200);
       }
     };
     const pan = (dx, dy) => {
@@ -506,8 +552,15 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** True when the pointer is on a HUD button, the bar, the minimap or a threat arrow. */
+  overHud(p) {
+    const h = this.hud;
+    return !!(h && h.sys.isActive() && h.input.hitTestPointer(p).length);
+  }
+
   updateGhost(p) {
-    if (this.state !== 'player' || this.over || (p.y < TOP_BAR && !this.titleMode)) return this.ghost.setVisible(false);
+    if (this.overHud(p)) return this.ghost.setVisible(false);
+    if (this.state !== 'player' || this.over || (p.y < layout.top && !this.titleMode)) return this.ghost.setVisible(false);
     const w = this.screenToWorld(p.x, p.y);
     const i = this.cellAt(w.x, w.y);
     if (i < 0 || this.cellPx() < MIN_PLACE_PX) return this.ghost.setVisible(false);
@@ -518,6 +571,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   tap(p) {
+    if (this.adPending) return;
+    // the HUD bar covers the top rows: a missed button tap must not place a hidden piece
+    if (p.y < layout.top && !this.titleMode) return;
     if (this.titleMode) this.hud?.leaveTitle?.();
     const w = this.screenToWorld(p.x, p.y);
     const i = this.cellAt(w.x, w.y);
@@ -542,7 +598,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   tryPlace(i) {
-    if (this.over || this.state !== 'player') return;
+    if (this.over || this.state !== 'player' || this.adPending) return;
+    if (this.titleMode) this.hud?.leaveTitle?.();
     const land = resolveLanding(this.board, i);
     if (land < 0) {
       sfx(this, 'error', { volume: 0.35 });
@@ -569,7 +626,7 @@ export class GameScene extends Phaser.Scene {
     this.history.push({ p, click, u, before });
     this.made[p]++;
     this.lastMove[p] = u.land;
-    if (p === PLAYER) getSave().stats.placed++;
+    if (p === PLAYER && !silent) getSave().stats.placed++;
 
     const removedEnemies = [], removedOwn = [];
     for (let k = 0; k < u.removed.length; k += 3) {
@@ -677,6 +734,7 @@ export class GameScene extends Phaser.Scene {
       const img = this.pieces.get(r);
       if (!img) continue;
       this.pieces.delete(r);
+      img.outpostMark?.setVisible(false);
       const ang = Phaser.Math.Angle.Between(c.x, c.y, img.x, img.y);
       this.tweens.add({
         targets: img, x: img.x + Math.cos(ang) * 120, y: img.y + Math.sin(ang) * 120 - 40, angle: Phaser.Math.Between(-200, 200),
@@ -702,6 +760,7 @@ export class GameScene extends Phaser.Scene {
     const img = this.pieces.get(cell);
     if (!img) return;
     this.pieces.delete(cell);
+    img.outpostMark?.setVisible(false);
     sfx(this, 'fade', { volume: 0.4 });
     this.fx.splat.setParticleTint(0xbbbbbb);
     this.fx.splat.explode(10, img.x, img.y);
@@ -870,8 +929,23 @@ export class GameScene extends Phaser.Scene {
   saveRun() {
     const s = getSave();
     if (this.over) return;
-    s.run = { level: this.level, seed: 1, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
+    s.run = { level: this.level, gen: RUN_GEN, seed: 1, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
     persist();
+  }
+
+  /** Dry-run a saved run on a copy of the board: every move must be legal for this level. */
+  runIsValid(run) {
+    try {
+      if (!run || run.gen !== RUN_GEN || !Array.isArray(run.moves)) return false;
+      const b = cloneBoard(this.board);
+      for (const m of run.moves) {
+        if (!Array.isArray(m) || !this.order.includes(m[0]) || !Number.isInteger(m[1])) return false;
+        if (m[1] < 0 || m[1] >= b.cells.length || !applyMove(b, m[0], m[1], this.rules)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   replay(run) {
@@ -1001,7 +1075,7 @@ export class GameScene extends Phaser.Scene {
   // --------------------------------------------------------------- overlays
 
   openOverlay(kind, data = {}) {
-    if (this.scene.isActive('Overlay')) return;
+    if (this.scene.isActive('Overlay') || this.adPending) return;
     if (kind === 'pause' && this.over) return;
     this.scene.launch('Overlay', { kind, data });
     this.scene.bringToTop('Overlay');

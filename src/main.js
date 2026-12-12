@@ -40,7 +40,7 @@ async function boot() {
   // Dev-only capture modes. import.meta.env.DEV is false in `npm run build`, so neither the
   // cover scene nor the video director is in the upload.
   //   cover: /?capture=cover&concept=a&w=1920&h=1080&name=cover-a-landscape
-  //   video: /?capture=video&concept=b&w=1920&h=1080&set=landscape  (frames -> videos/frames/<set>/)
+  //   video: /?capture=video&concept=final&w=1920&h=1080&set=landscape  (frames -> videos/frames/<set>/)
   const q = new URLSearchParams(location.search);
   const mode = import.meta.env.DEV && cg.env !== 'crazygames' ? q.get('capture') : null;
   const capture = mode === 'cover' || mode === 'video';

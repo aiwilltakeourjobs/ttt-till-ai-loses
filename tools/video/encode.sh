@@ -2,8 +2,8 @@
 # Encode the preview-video frames into the MP4s for the CrazyGames listing.
 #
 #   1. npm run dev, then open (each in turn, wait for window.videoDone):
-#        /?capture=video&concept=b&w=1920&h=1080&set=landscape
-#        /?capture=video&concept=b&w=1080&h=1620&set=portrait
+#        /?capture=video&concept=final&w=1920&h=1080&set=landscape
+#        /?capture=video&concept=final&w=1080&h=1620&set=portrait
 #      The dev-only director (src/capture/Director.js) saves 30 fps PNG frames, the cover first,
 #      to videos/frames/<set>/ (gitignored).
 #   2. sh tools/video/encode.sh   ->   videos/preview-landscape.mp4, videos/preview-portrait.mp4

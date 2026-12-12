@@ -9,7 +9,7 @@
 // so a tap on a button never also places a piece.
 //   cg.loadingStart/Stop   Preload
 //   cg.gameplayStart/Stop  Game (start, resume after overlays) / Overlay, Menu, Levels
-//   midgame ad             Overlay result panel: Next / Retry (from level 5, not after draws)
+//   midgame ad             Overlay result panel: Next / Retry after a win or draw (from level 5, never after a loss)
 //   rewarded ads           Hud: hint, undo (free on levels 1-10); Overlay: skip after 4 losses
 
 import Phaser from 'phaser';
@@ -22,6 +22,7 @@ import { BootScene } from './scenes/Boot.js';
 import { PreloadScene } from './scenes/Preload.js';
 import { MenuScene } from './scenes/Menu.js';
 import { LevelsScene } from './scenes/Levels.js';
+import { BackdropScene } from './scenes/Backdrop.js';
 import { GameScene } from './scenes/Game.js';
 import { HudScene } from './scenes/Hud.js';
 import { OverlayScene } from './scenes/Overlay.js';
@@ -53,7 +54,7 @@ async function boot() {
     render: { antialias: true, roundPixels: false },
     // capture Space and the arrow keys so they move the cursor instead of scrolling the host page
     input: { activePointers: 3, keyboard: { capture: [32, 37, 38, 39, 40] } },
-    scene: [BootScene, PreloadScene, MenuScene, LevelsScene, GameScene, HudScene, OverlayScene],
+    scene: [BootScene, PreloadScene, MenuScene, LevelsScene, BackdropScene, GameScene, HudScene, OverlayScene],
   });
   initSound(game);
 

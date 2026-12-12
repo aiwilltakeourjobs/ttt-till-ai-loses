@@ -251,13 +251,23 @@ Around 1–2 KB, well under the 1 MB limit. Unlocks are **derived** from `best` 
 | Moment | Ad | Rules |
 |---|---|---|
 | Boot | none | `loadingStart` → `loadingStop` around the preload. No preroll ad of our own |
-| After a board ends (win or loss), when you press **Next** or **Retry** | **midgame** | Only from level 5 on (no ads in the first few minutes), only if ≥ 3 min since the last ad of any kind, never after a draw, never mid-board. Call `gameplayStop` before and `gameplayStart` after, with audio muted during the ad |
+| After a board ends in a **win or a draw**, when you press **Next** or **Retry** | **midgame** | Only from level 5 on (no ads in the first few minutes), only if ≥ 3 min since the last ad of any kind, **never after a loss** (the moment a casual player is most likely to close the tab; tester round 1), never mid-board. Call `gameplayStop` before and `gameplayStart` after, with audio muted during the ad |
 | **Hint** button | rewarded | Shows the move the AI would make in your place (a strong AI pass on your side) as a glowing ghost for 3 s. The first hint on each of levels 1–10 is free, to teach the button |
 | **Undo** button | rewarded | Takes back your last move and the AI's reply. One free undo per board on levels 1–10 |
 | **Skip board** (after 4 losses in a row) | rewarded | §3.3 |
 | Any rewarded ad error (`adError`: unfilled, adblock, cooldown…) | — | **No reward**, plus a toast saying "No ad available right now". Always pass `adError` (the SDK would otherwise call `adFinished`) |
 
 Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and `gameplayStart`/`Stop` around boards and menus. No banners, since they are disabled in Basic Launch.
+
+### 8.1 End of a round (tester round 1)
+- The winning line is a solid band **under** the pieces (green for you, red for the AI, with a dark outline), each winning piece on a disc of board colour so it stays readable.
+- A **"You win!" / "AI wins" / "Draw"** banner over the board (kept clear of the line) with "Tap to continue" ("Click…" with a mouse). A tap, Enter or Space opens the result card; otherwise it opens by itself after ~2.4 s (1.6 s on a draw). The HUD's turn line shows the same words. Hover, aim, cursor, hint and threat outlines are cleared.
+- The win card lists how stars are earned, with this game's result ticked off: ★ win · ★ in par moves or fewer · ★ also first try with no undo or hint.
+
+### 8.2 Input readiness
+- The HUD says "Get ready…" until taps count (board appearing, grow animation, intro card); a tap in that moment is remembered and played as soon as input opens.
+- A tap during the AI's turn shakes the turn line and shows "Wait for the AI's move".
+- The AI's turn: 160–390 ms pause (by skill) plus a 120 ms drop; the move itself takes < 50 ms even on 100×100. "Tap twice to place" (Auto) applies only to big pannable boards with small cells.
 
 ## 9. Juice list
 

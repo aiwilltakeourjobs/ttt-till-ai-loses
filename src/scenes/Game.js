@@ -18,7 +18,7 @@ const PIECE_TEX = { 1: 'pX', 2: 'pO', 3: 'pW' };
 const RUN_GEN = 3;
 const ARROW_ANGLE = { [T_DOWN]: 90, [T_UP]: -90, [T_LEFT]: 180, [T_RIGHT]: 0 };
 const ARROW_STEP = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
-const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, piece: 5, mark: 6, ghost: 7, fx: 8 };
+const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, line: 4.5, piece: 5, mark: 6, ghost: 7, fx: 8 };
 
 // Game: the board. The only scene where the player is in control, so it owns
 // cg.gameplayStart(). Hud (buttons, arrows, minimap) and Overlay (pause,
@@ -61,6 +61,9 @@ export class GameScene extends Phaser.Scene {
     this.made = { 1: 0, 2: 0, 3: 0 };
     this.history = [];
     this.over = false;
+    this.endKind = null;
+    this.endLineMid = null;
+    this.pendingResult = null;
     this.state = 'start';
     this.usedHelp = false;
     this.freeUndo = this.level <= 10;
@@ -72,6 +75,8 @@ export class GameScene extends Phaser.Scene {
     this.lastManualPan = -1e9;
     this.lastMove = { 1: -1, 2: -1, 3: -1 };
     this.threats = [];
+    this.queued = -1; // a tap during the board-start animation, played as soon as input opens
+    this.lastBusyNote = -1e9;
     this.startTime = this.time.now;
 
     this.drawBoard();
@@ -102,6 +107,7 @@ export class GameScene extends Phaser.Scene {
     this.events.on('pause', () => cg.gameplayStop());
     this.events.on('resume', () => !this.over && cg.gameplayStart());
     this.events.once('shutdown', () => this.cleanup());
+    this.events.once('shutdown', () => this.scene.stop('Backdrop'));
     const onRelayout = () => this.relayout();
     this.game.events.on('relayout', onRelayout);
     this.events.once('shutdown', () => this.game.events.off('relayout', onRelayout));
@@ -110,7 +116,7 @@ export class GameScene extends Phaser.Scene {
     // Twist intro card on the first board that has a twist the player hasn't seen.
     const unseen = this.cfg.twists.filter((t) => t !== 'scatter' && !s.seenIntros.includes(t));
     if (this.outposts.size && !s.seenIntros.includes('outposts')) unseen.push('outposts');
-    this.time.delayedCall(this.grew ? 900 : 150, () => {
+    this.time.delayedCall(this.grew ? 650 : 120, () => {
       if (unseen.length && !this.resume) {
         s.seenIntros.push(...unseen);
         persist();
@@ -148,6 +154,18 @@ export class GameScene extends Phaser.Scene {
     cg.gameplayStart();
     if (this.state === 'start') this.state = 'idle';
     this.nextTurn(true);
+    // a tap made while the board was still appearing counts now (the HUD only says "Your turn" from here)
+    const q = this.queued;
+    this.queued = -1;
+    if (q >= 0 && this.state === 'player') this.tryPlace(q);
+  }
+
+  /** A tap that can't place right now: say why instead of ignoring it. */
+  busyNote() {
+    if (this.time.now - this.lastBusyNote < 900) return;
+    this.lastBusyNote = this.time.now;
+    sfx(this, 'error', { volume: 0.25 });
+    this.hud?.notYourTurn?.(this.state === 'wild' ? 'The Wildcard is moving' : 'Wait for the AI\'s move');
   }
 
   // ----------------------------------------------------------------- drawing
@@ -167,7 +185,8 @@ export class GameScene extends Phaser.Scene {
     // pieces the generator put down before move 1 (big boards): drawn with a marker
     this.outposts = new Map();
     this.board.cells.forEach((v, i) => (v === PLAYER || v === AI) && this.outposts.set(i, v));
-    this.cameras.main.setBackgroundColor(hex(t.table));
+    // the table colour and doodles come from the Backdrop scene underneath (camera left transparent)
+    this.scene.run('Backdrop');
     const g = this.add.graphics().setDepth(D.board);
     g.fillStyle(0x000000, 0.25);
     g.fillRoundedRect(-14, -8, W + 28, W + 30, 22);
@@ -303,7 +322,8 @@ export class GameScene extends Phaser.Scene {
     this.fitZoom = Math.min((v.w - 40) / (this.world + 24), (v.h - 30) / (this.world + 24));
     this.fixed = this.n <= FIXED_CAMERA_MAX;
     if (this.fixed) {
-      this.minZoom = this.maxZoom = Math.min(this.fitZoom, 150 / CELL);
+      // small boards fill the space (cells up to ~210 game px) instead of floating in empty navy
+      this.minZoom = this.maxZoom = Math.min(this.fitZoom, 210 / CELL);
       cam.setZoom(this.minZoom);
       this.setView(this.world / 2, this.world / 2);
       return;
@@ -527,7 +547,10 @@ export class GameScene extends Phaser.Scene {
 
   onKey(e) {
     if (this.adPending) return;
-    if (this.over && e.code !== 'Escape') return;
+    if (this.over) {
+      if (['Enter', 'Space', 'NumpadEnter'].includes(e.code)) this.showResult();
+      return;
+    }
     const n = this.n;
     const k = e.code;
     const moveCursor = (dx, dy) => {
@@ -600,6 +623,8 @@ export class GameScene extends Phaser.Scene {
 
   tap(p) {
     if (this.adPending) return;
+    if (this.over) return this.showResult(); // "Tap to continue"
+
     // the HUD bar covers the top rows: a missed button tap must not place a hidden piece
     if (p.y < layout.top && !this.titleMode) return;
     if (this.titleMode) this.hud?.leaveTitle?.();
@@ -612,8 +637,10 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const aimMode = getSave().settings.aimConfirm;
-    const needAim = p.wasTouch && (aimMode === 'always' || (aimMode === 'auto' && this.cellPx() < AIM_CONFIRM_PX));
+    // "auto": only on big pannable boards when the cells are small on screen (fixed boards never ask)
+    const needAim = p.wasTouch && (aimMode === 'always' || (aimMode === 'auto' && !this.fixed && this.cellPx() < AIM_CONFIRM_PX));
     if (needAim && this.aim !== i) {
+      if (this.state === 'ai' || this.state === 'wild') return this.busyNote();
       if (this.state !== 'player' || resolveLanding(this.board, i) < 0) return;
       this.aim = i;
       const c = this.cellXY(resolveLanding(this.board, i));
@@ -626,7 +653,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   tryPlace(i) {
-    if (this.over || this.state !== 'player' || this.adPending) return;
+    if (this.over || this.adPending) return;
+    if (this.state === 'start' && !this.scene.isActive('Overlay')) {
+      // the board is still appearing: remember the tap and play it the moment input opens
+      if (resolveLanding(this.board, i) < 0) return;
+      this.queued = i;
+      const c = this.cellXY(resolveLanding(this.board, i));
+      this.ghost.setTexture('pX').setDisplaySize(CELL, CELL).setPosition(c.x, c.y).setVisible(true);
+      return;
+    }
+    if (this.state === 'ai' || this.state === 'wild') return this.busyNote();
+    if (this.state !== 'player') return;
     if (this.titleMode) this.hud?.leaveTitle?.();
     const land = resolveLanding(this.board, i);
     if (land < 0) {
@@ -638,7 +675,7 @@ export class GameScene extends Phaser.Scene {
     this.aim = -1;
     this.aimRing.setVisible(false);
     this.ghost.setVisible(false);
-    this.hintImg.setAlpha(0);
+    this.clearHint();
     const u = this.doMove(PLAYER, i);
     haptic(10);
     this.afterMove(PLAYER, u);
@@ -847,7 +884,9 @@ export class GameScene extends Phaser.Scene {
       if (first && this.titleMode) this.hud?.showTitleHint?.();
       return;
     }
-    const delay = (first ? 450 : 250) + (who === AI ? this.skill * 350 : 200) + Math.random() * 150;
+    // a short, readable pause before the AI moves; with the 120 ms drop the whole AI turn stays
+    // well under a second (the move itself takes < 50 ms even on 100x100)
+    const delay = (first ? 350 : 160) + (who === AI ? this.skill * 160 : 120) + Math.random() * 90;
     this.aiTimer = this.time.delayedCall(delay, () => this.aiMove(who));
   }
 
@@ -932,12 +971,18 @@ export class GameScene extends Phaser.Scene {
     this.lastMove = { 1: -1, 2: -1, 3: -1 };
     for (const h of this.history) this.lastMove[h.p] = h.u.land;
     this.lastDot.setVisible(false);
+    this.clearHint();
     this.syncAll();
     this.usedHelp = true;
     this.undos++;
     this.saveRun();
     this.nextTurn();
     return true;
+  }
+
+  clearHint() {
+    this.tweens.killTweensOf(this.hintImg);
+    this.hintImg.setAlpha(0);
   }
 
   canHint() {
@@ -1004,8 +1049,14 @@ export class GameScene extends Phaser.Scene {
     this.over = true;
     this.state = 'over';
     this.aiTimer?.remove();
+    // a clean end: no hover, aim, cursor, hint or threat outlines left over the winning line
     this.ghost.setVisible(false);
     this.aimRing.setVisible(false);
+    this.cursorBox.setVisible(false);
+    this.clearHint();
+    for (const t of this.threatPool) t.destroy();
+    this.threatPool = [];
+    this.threats = [];
     this.hud?.refresh?.();
     cg.gameplayStop();
     const s = getSave();
@@ -1021,6 +1072,8 @@ export class GameScene extends Phaser.Scene {
       const par = PAR(this.K) + (this.cfg.twists.includes('wildcard') ? 2 : 0);
       const underPar = this.made[PLAYER] <= par;
       result.stars = 1 + (underPar ? 1 : 0) + (underPar && firstTry && !this.usedHelp ? 1 : 0);
+      // for the win card's "how stars work" row
+      Object.assign(result, { par, moves: this.made[PLAYER], underPar, firstTry, usedHelp: this.usedHelp });
       result.newBest = this.level > s.best;
       s.best = Math.max(s.best, this.level);
       if (isNext || this.level >= s.next) s.next = Math.min(MAX_LEVEL, this.level + 1);
@@ -1051,28 +1104,67 @@ export class GameScene extends Phaser.Scene {
       duckMusic(1200);
     }
     persist();
-    this.time.delayedCall(r.end === 'draw' ? 700 : 1500, () => this.openOverlay('result', result));
+    // session score for the HUD's side panels (not saved: a fresh session starts at 0-0)
+    const sc = this.registry.get('score') ?? { you: 0, ai: 0 };
+    if (r.end === 'win') sc.you++;
+    else if (r.end === 'lose' && r.who === AI) sc.ai++;
+    this.registry.set('score', sc);
+    // banner + "Tap to continue" over the board; the card comes on a tap, or by itself after a moment
+    this.pendingResult = result;
+    this.endKind = r.end === 'win' ? 'win' : r.end === 'lose' ? (r.who === WILDCARD ? 'wild' : 'lose') : 'draw';
+    this.hud?.endBanner?.(this.endKind);
+    this.resultTimer = this.time.delayedCall(r.end === 'draw' ? 1600 : 2400, () => this.showResult());
+  }
+
+  /** Open the result card (once): from the banner's tap, Enter/Space, or the timer. */
+  showResult() {
+    if (!this.pendingResult) return;
+    const res = this.pendingResult;
+    this.pendingResult = null;
+    this.resultTimer?.remove();
+    this.hud?.clearBanner?.();
+    this.openOverlay('result', res);
+  }
+
+  /** The winning line: a solid band drawn under the pieces (green for you, red for the AI). */
+  drawWinLine(line, color) {
+    const pts = line.map((i) => this.cellXY(i)).sort((a, b) => a.x - b.x || a.y - b.y);
+    const a = pts[0], b = pts[pts.length - 1];
+    const g = this.add.graphics().setDepth(D.line);
+    const o = { k: 0 };
+    const ink = this.theme.ink;
+    this.tweens.add({
+      targets: o, k: 1, duration: 260, ease: 'Cubic.out',
+      onUpdate: () => {
+        g.clear();
+        const x = a.x + (b.x - a.x) * o.k, y = a.y + (b.y - a.y) * o.k;
+        g.lineStyle(CELL * 0.62, ink, 0.85);
+        g.lineBetween(a.x, a.y, x, y);
+        g.fillStyle(ink, 0.85);
+        g.fillCircle(a.x, a.y, CELL * 0.31);
+        g.fillCircle(x, y, CELL * 0.31);
+        g.lineStyle(CELL * 0.46, color, 1);
+        g.lineBetween(a.x, a.y, x, y);
+        g.fillStyle(color, 1);
+        g.fillCircle(a.x, a.y, CELL * 0.23);
+        g.fillCircle(x, y, CELL * 0.23);
+      },
+    });
+    // the winning pieces sit on top of the band, each on a disc of board colour so an O stays
+    // readable on the red band and an X on the green one
+    this.endLineMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; // the HUD banner keeps clear of it
+    const discs = this.add.graphics().setDepth(D.line + 0.05);
+    discs.fillStyle(this.theme.board, 1);
+    for (const q of pts) discs.fillCircle(q.x, q.y, CELL * 0.36);
+    return pts;
   }
 
   winFx(line, p, boss) {
     sfx(this, boss ? 'bosswin' : 'win', { volume: 0.9 });
     duckMusic(1800);
     haptic(60);
-    const pts = line.map((i) => this.cellXY(i)).sort((a, b) => a.x - b.x || a.y - b.y);
-    const g = this.add.graphics().setDepth(D.fx);
-    const o = { k: 0 };
-    const color = playerColor(this.theme, p);
-    this.tweens.add({
-      targets: o, k: 1, duration: 260, ease: 'Cubic.out',
-      onUpdate: () => {
-        g.clear();
-        const a = pts[0], b = pts[pts.length - 1];
-        g.lineStyle(14, 0xffffff, 0.9);
-        g.lineBetween(a.x, a.y, a.x + (b.x - a.x) * o.k, a.y + (b.y - a.y) * o.k);
-        g.lineStyle(8, color, 1);
-        g.lineBetween(a.x, a.y, a.x + (b.x - a.x) * o.k, a.y + (b.y - a.y) * o.k);
-      },
-    });
+    void p;
+    const pts = this.drawWinLine(line, 0x3ddc97);
     line.forEach((i, k) => {
       const img = this.pieces.get(i);
       if (!img) return;
@@ -1099,11 +1191,12 @@ export class GameScene extends Phaser.Scene {
   loseFx(line, who) {
     sfx(this, 'lose', { volume: 0.85 });
     duckMusic(1600);
-    const pts = line.map((i) => this.cellXY(i));
+    const pts = this.drawWinLine(line, 0xff3b3b);
     for (const i of line) {
-      const c = this.cellXY(i);
-      const img = this.add.image(c.x, c.y, 'fill').setDisplaySize(CELL, CELL).setTint(0xff3b3b).setAlpha(0).setDepth(D.threat);
-      this.tweens.add({ targets: img, alpha: 0.45, duration: 300, yoyo: true, repeat: 2 });
+      const img = this.pieces.get(i);
+      if (!img) continue;
+      const sx = img.scaleX, sy = img.scaleY;
+      this.tweens.add({ targets: img, scaleX: sx * 1.2, scaleY: sy * 1.2, duration: 160, yoyo: true, delay: 200, ease: 'Quad.out' });
     }
     const mid = pts[Math.floor(pts.length / 2)];
     if (!this.fixed) this.flyTo(mid.x, mid.y, undefined, 400);

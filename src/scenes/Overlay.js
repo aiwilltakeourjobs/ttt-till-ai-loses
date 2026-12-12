@@ -102,7 +102,7 @@ export class OverlayScene extends Phaser.Scene {
       ['Music', () => musicOn(), () => toggleMusic(), () => true],
       ['Show the AI\'s threats', () => s.settings.threatArrows, () => { s.settings.threatArrows = !s.settings.threatArrows; persist(); this.game_.updateThreats(); }, () => true],
       ['Show my winning moves', () => s.settings.myThreats, () => { s.settings.myThreats = !s.settings.myThreats; persist(); this.game_.updateThreats(); }, () => s.settings.threatArrows],
-      ['Tap twice to place (touch)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
+      ['Tap twice to place (big boards)', () => s.settings.aimConfirm !== 'off', () => { s.settings.aimConfirm = s.settings.aimConfirm === 'off' ? 'auto' : 'off'; persist(); }, () => true],
     ].map(([l, g, f, e]) => this.toggleRow(l, g, f, e, bw));
     // opponent: the board in progress keeps the one it started with, the change applies from the next board
     const g = this.game_;
@@ -224,6 +224,7 @@ export class OverlayScene extends Phaser.Scene {
         this.tweens.add({ targets: st, scale: sc, duration: 260, delay: 250 + k * 220, ease: 'Back.out', onStart: () => k < r.stars && sfx(this, 'star', { volume: 0.6, rate: 1 + k * 0.12 }) });
       });
       info.push(head, row);
+      if (r.par) info.push(this.starRules(r, CW));
       if (r.hard) {
         // Hard reward: a bonus star (once per board) and the flame badge on this board
         const hs = Math.round(tap(30, 20));
@@ -244,9 +245,9 @@ export class OverlayScene extends Phaser.Scene {
     } else {
       const tip = r.end === 'lose'
         ? r.losses >= 2 ? 'Tip: the hint button shows a strong move.' : 'Watch for its open lines and block early.'
-        : r.size === 3 ? 'Tip: start in a corner, then take the opposite corner.' : 'No ad, no penalty. Give it another go!';
+        : r.size === 3 ? 'Tip: start in a corner, then take the opposite corner.' : 'No penalty for a draw. Give it another go!';
       info.push(head, text(this, 0, 0, tip, font(24, 15), '#4a5068', { wordWrap: { width: CW } }));
-      actions.push(button(this, 0, 0, 'Try again', () => this.go(r.level, false, r.end === 'draw'), { width: bw, color: r.end === 'lose' ? 'green' : 'blue' }));
+      actions.push(button(this, 0, 0, 'Try again', () => this.go(r.level, false), { width: bw, color: r.end === 'lose' ? 'green' : 'blue' }));
       if (r.end === 'lose' && r.losses >= SKIP_AFTER_LOSSES && cg.adsAvailable && r.level < MAX_LEVEL) {
         this.skipBtn = button(this, 0, 0, '▶ Skip this board', () => this.skip(), { width: bw, color: 'yellow', size: 26 });
         actions.push(this.skipBtn);
@@ -267,8 +268,25 @@ export class OverlayScene extends Phaser.Scene {
     card(this, content, { scroll: true });
     this.input.keyboard.on('keydown-ENTER', () => {
       if (won) this.go(lastLevel ? r.level : r.level + 1, !lastLevel);
-      else this.go(r.level, false, r.end === 'draw');
+      else this.go(r.level, false);
     });
+  }
+
+  /** How stars are earned, with this game's result ticked off: win / under par / first try, no help. */
+  starRules(r, w) {
+    const rules = [
+      [true, 'Win the board'],
+      [r.underPar, `Win in ${r.par} moves or fewer (you: ${r.moves})`],
+      [r.underPar && r.firstTry && !r.usedHelp, 'Also first try, no undo or hint'],
+    ];
+    const fs = font(19, 14);
+    const rows = rules.map(([ok, label]) => {
+      const t = text(this, 0, 0, `${ok ? '★' : '☆'}  ${label}`, fs, ok ? '#b07d00' : '#8a90a6', { fontStyle: ok ? '700' : '600' });
+      if (t.width > w) t.setScale(w / t.width);
+      t.setOrigin(0.5);
+      return t;
+    });
+    return vstack(this, rows, { gap: 4 });
   }
 
   adHooks() {
@@ -280,12 +298,15 @@ export class OverlayScene extends Phaser.Scene {
     for (const b of this.buttons) b.setEnabled(!v);
   }
 
-  /** Next board / retry: a natural break, so a midgame ad may run (cg.js applies the 3 min cooldown). */
-  async go(level, grew, noAd = false) {
+  /**
+   * Next board / retry: a natural break, so a midgame ad may run (cg.js applies the 3 min cooldown).
+   * Only after a win or a draw: never right after a loss, the moment a player is most likely to leave.
+   */
+  async go(level, grew) {
     if (this.busy) return;
     this.setBusy(true);
     const r = this.data_;
-    if (!noAd && r.end !== 'draw' && r.level >= FIRST_AD_LEVEL) await cg.midgameAd(this.adHooks());
+    if (r.end !== 'lose' && r.level >= FIRST_AD_LEVEL) await cg.midgameAd(this.adHooks());
     const attempt = level === r.level && r.end !== 'win' ? (this.game_.attemptHere ?? 0) + 1 : 0;
     this.scene.stop();
     this.game_.restartAt(level, { grew, attempt });

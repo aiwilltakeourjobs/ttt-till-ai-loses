@@ -1,6 +1,7 @@
 // AI opponent for the growing-grid tic-tac-toe game. Plain JS, no dependencies.
 //
-//   chooseMove(board, rules, me, { difficulty | skill, rng, timeBudgetMs, movesLeft, oppMovesNext, focus, style })
+//   chooseMove(board, rules, me, { difficulty | skill, mode, rng, timeBudgetMs, movesLeft, oppMovesNext, focus, style })
+//   mode: 'easy' | 'medium' | 'hard' (the player's chosen opponent, see paramsFor); none = raw skill only
 //   focus: a cell (usually the opponent's last move); quiet moves near it get a small bonus,
 //          so on big boards the AI answers where the player is playing instead of wandering off.
 //     -> { index, x, y, reason, ms }   (index is the landing cell; clicking it lands there)
@@ -24,10 +25,20 @@ const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 export const DIFFICULTY = { novice: 0.1, easy: 0.3, medium: 0.5, hard: 0.7, expert: 0.88, perfect: 1 };
 
-/** What each skill level is allowed to do. Exported so the design doc and tests can show it. */
-export function paramsFor(skill) {
+export const MODES = ['easy', 'medium', 'hard'];
+
+/**
+ * What each skill level is allowed to do. Exported so the design doc and tests can show it.
+ * mode shapes the AI on top of the skill number:
+ *   easy   - makes regular mistakes and often misses your threats (it may skip a block);
+ *   medium - always blocks a move that would win you the game, but can be out-planned;
+ *   hard   - always blocks, sees forks and forcing lines, rarely slips.
+ * Medium and hard never skip a one-move block, whatever the skill (dynamic difficulty included):
+ * they lose because the board gets too big to defend, not by throwing.
+ */
+export function paramsFor(skill, mode) {
   const s = clamp01(skill);
-  return {
+  const P = {
     skill: s,
     blockChance: Math.min(1, 0.55 + 1.5 * s), // block an immediate loss (1.0 from skill 0.3)
     forkSense: clamp01((s - 0.1) / 0.5),       // make a double threat when one exists
@@ -38,7 +49,29 @@ export function paramsFor(skill) {
     pBest: 0.3 + 0.7 * s,                      // chance to take the best-scored quiet move...
     topM: 1 + Math.round((1 - s) * 5),         // ...otherwise slip down to one of the top M
     solve: s >= 1,                             // exact search on small boards
+    press: 0,                                  // chance to make a threat of its own when nothing is urgent
+    attack: 1,                                 // weight of its own lines in quiet moves
   };
+  if (mode === 'easy') {
+    P.blockChance = Math.min(P.blockChance, 0.6 + 0.3 * s);
+    P.threatSense *= 0.5;
+    P.vcfDepth = 0;
+    P.oppVcfDepth = 0;
+  } else if (mode === 'medium') {
+    P.blockChance = 1;
+    P.press = 0.35 + 0.4 * s;
+    P.attack = 1.25;
+  } else if (mode === 'hard') {
+    P.blockChance = 1;
+    P.forkSense = 1;
+    P.threatSense = Math.max(P.threatSense, 0.75);
+    P.vcfDepth = Math.max(P.vcfDepth, 6);
+    P.pBest = Math.max(P.pBest, 0.8);
+    P.topM = Math.min(P.topM, 3);
+    P.press = 0.6;
+    P.attack = 1.15;
+  }
+  return P;
 }
 
 function weights(K) {
@@ -147,7 +180,7 @@ export function chooseMove(b, rules, me, opts = {}) {
   const skill = typeof opts.difficulty === 'string'
     ? DIFFICULTY[opts.difficulty] ?? 0.5
     : opts.skill ?? opts.difficulty ?? 0.5;
-  const P = paramsFor(skill);
+  const P = paramsFor(skill, opts.mode);
   if (opts.style === 'selfish') { // the Wildcard: builds its own lines, rarely blocks anyone
     P.blockChance = 0.25; P.threatSense = 0; P.oppVcfDepth = 0; P.defenseWeight = 0.15;
   }
@@ -191,14 +224,16 @@ export function chooseMove(b, rules, me, opts = {}) {
 
   // Total score for quiet moves (also used to break ties everywhere below).
   const bombUnit = 0.5 * W[Math.max(1, K - 2)];
-  const focus = opts.focus ?? -1;
+  // the "answer where the player plays" bonus is for big boards only: on a small board it made
+  // the AI shadow the player's last move instead of building lines of its own
+  const focus = b.w > 12 ? opts.focus ?? -1 : -1;
   const fx = focus % b.w, fy = (focus / b.w) | 0;
   const total = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const c = cands[i];
     let def = 0;
     for (let o = 0; o < opps.length; o++) def += theirs[o][i].score * (o === 0 ? 1 : 0.8);
-    let t = mine[i].score + P.defenseWeight * def;
+    let t = P.attack * mine[i].score + P.defenseWeight * def;
     const tile = b.tiles[c];
     if (focus >= 0) {
       const d = Math.max(Math.abs((c % b.w) - fx), Math.abs(((c / b.w) | 0) - fy));
@@ -282,6 +317,13 @@ export function chooseMove(b, rules, me, opts = {}) {
         return done(m, 'defend-vcf');
       }
     }
+  }
+
+  // 5b. Nothing urgent: sometimes go on the attack and make a threat the player has to answer.
+  if (P.press && rng() < P.press) {
+    const threats = [];
+    for (let i = 0; i < n; i++) if (mine[i].wins.length >= 1) threats.push(i);
+    if (threats.length) return done(cands[bestOf(threats)], 'press');
   }
 
   // 6. Quiet move: best total, with skill-based slips down the list.

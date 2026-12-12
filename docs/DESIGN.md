@@ -26,7 +26,7 @@ There are 99 levels in all: level *L* is an (*L*+1)×(*L*+1) board. The full gen
 | Board | Win length K | Why |
 |---|---|---|
 | 2×2 | 2 | Every pair of cells on a 2×2 board is a line. The player goes first, so they win on their 2nd tap whatever happens. Instant tutorial win (tested). |
-| 3×3 | 3 | Classic. Perfect play is a draw, so the AI is set to "novice" here. |
+| 3×3 | 3 | Classic. Perfect play is a draw, so the AI's quiet moves are a beginner's here, but on Medium and Hard it still blocks every one-move win. You beat it with a fork (the draw card's tip: start in a corner, then take the opposite corner). |
 | 4×4 | **3** (changed from the brief's 4) | 4-in-a-row on 4×4 is almost always a draw against anyone who blocks. 3-in-a-row on 4×4 is a forced win for whoever goes first (the tests confirm this exhaustively), so the player gets an early "I'm good at this" moment. |
 | 5×5 – 7×7 | 4 | Enough room to set up a double threat. |
 | 8×8 and up | **5 (cap)** | Five in a row keeps games local and short however big the board gets. Going to 6 would make games longer and more draw-prone. |
@@ -54,9 +54,9 @@ There are 99 levels in all: level *L* is an (*L*+1)×(*L*+1) board. The full gen
 
 | Levels | Boards | Band | Twist |
 |---|---|---|---|
-| 1–9 | 2×2 – 10×10 | **Classic** | none. Win length climbs 2 → 3 → 4 → 5 |
-| 10–19 | 11×11 – 20×20 | **Rocks** | blocked cells |
-| 20–29 | 21×21 – 30×30 | **Slides** | arrow strips move pieces |
+| 1–9 | 2×2 – 10×10 | **Classic** | boards 1–2 plain; then a taste of **Rocks (from board 3)** and **Bombs (from board 4)**, a few of each. Win length climbs 2 → 3 → 4 → 5 |
+| 10–19 | 11×11 – 20×20 | **Slides** | arrow strips move pieces |
+| 20–29 | 21×21 – 30×30 | **Boulders** | dense rock fields (rocks, from 5% to ~8% of the board) |
 | 30–39 | 31×31 – 40×40 | **Bombs** | bomb tiles clear enemy pieces |
 | 40–49 | 41×41 – 50×50 | **Wildcard** | a third player, Δ (4 in a row on these boards) |
 | 50–59 | 51×51 – 60×60 | **Surge** | tiles that give an extra placement |
@@ -71,9 +71,9 @@ All of this is implemented and unit-tested in `ai/board.js` (`applyMove`). Count
 
 | Twist | Exact rule | Ramp within the band | Why it's fun |
 |---|---|---|---|
-| **Rocks** | Nobody can place on a rock, and rocks break lines. They come in clumps of 1–3. The 5×5 centre is always kept clear | 4% of cells on the intro board, rising to 7.6% (e.g. 5 rocks on 11×11, 30 on 20×20). From level 20, 2% background scatter | Lines have to bend around terrain, and some of your "open fours" are secretly closed |
-| **Slides** | Arrow tiles in strips of 2–5 ending in a rock "bumper". A piece placed on an arrow keeps moving that way while the next cell is free, and it can stack on a piece already there. A win is checked where it stops | Levels 20–24 have only ↓ chutes, levels 25–29 add ↑ ← → conveyors. About 1 strip per 110 cells | Gravity puzzles inside tic-tac-toe. You can drop a piece into a spot that looked blocked |
-| **Bombs** | Landing on a bomb removes **every enemy piece** in the 8 surrounding cells, then the bomb is used up. Your own pieces are safe | About 1.6% to 2.5% of cells | Comebacks: one bomb can break an enemy four. The AI values bombs by the enemies around them |
+| **Rocks** | Nobody can place on a rock, and rocks break lines. They come in clumps of 1–3. The 5×5 centre is always kept clear (boards 3–9: single rocks, only the centre cells kept clear) | Boards 3–9: 2–4 single rocks. Boulders band (20–29): 5% of cells rising to 7.7%. From level 20, 2% background scatter on the other bands | Lines have to bend around terrain, and some of your "open fours" are secretly closed |
+| **Slides** | Arrow tiles in strips of 2–5 ending in a rock "bumper". A piece placed on an arrow keeps moving that way while the next cell is free, and it can stack on a piece already there. A win is checked where it stops | Levels 10–14 have only ↓ chutes, levels 15–19 add ↑ ← → conveyors. About 1 strip per 110 cells | Gravity puzzles inside tic-tac-toe. You can drop a piece into a spot that looked blocked |
+| **Bombs** | Landing on a bomb removes **every enemy piece** in the 8 surrounding cells, then the bomb is used up. Your own pieces are safe | Boards 4–9: 2–3 bombs. Bombs band: about 1.6% to 2.5% of cells | Comebacks: one bomb can break an enemy four. The AI values bombs by the enemies around them |
 | **Wildcard Δ** | A third player moves after you and the AI. It is "selfish": it builds its own lines and blocks only 25% of the time. **If Δ wins, you lose.** The board plays **4 in a row** | Δ's skill stays at 0.3, while the AI's skill drops by 0.15 to make up for it | Chaos that you can steer: let Δ block the AI for you, but don't let it get four |
 | **Surge** | Landing on a ⚡ tile gives the mover **one extra placement straight away**, then the tile is used up. Four + surge = win | About 1.2% of cells | A race to the tiles. Every open three near a ⚡ is a real threat |
 | **Fading Ink** | Each player keeps at most N pieces. Placing piece N+1 makes your **oldest** piece fade, *after* the win check (so a completing move always counts). The next piece to fade is drawn cracked | N = 9 on levels 60–64, 8 on 65–69. AI skill −0.12 | Memory and tempo: you can't build walls, threats come and go, and games stay short |
@@ -110,8 +110,10 @@ Named presets: novice 0.1, easy 0.3, medium 0.5, hard 0.7, expert 0.88, perfect 
 
 ### 3.2 Skill per level
 
+Medium (the default). Easy is 0.12 lower (not below 0), Hard 0.1 higher (cap 0.92); see §3.4.
+
 ```
-1-9   : 0.05 0.10 0.15 0.20 0.25 0.30 0.28 0.33 0.38👑
+1-9   : 0.05 0.00 0.15 0.15 0.25 0.30 0.28 0.33 0.38👑
 10-19 : 0.31✨ 0.37 0.38 0.40 0.41 0.42 0.43 0.44 0.46 0.47👑
 20-29 : 0.37✨ 0.43 0.44 0.46 0.47 0.48 0.49 0.50 0.52 0.53👑
 30-39 : 0.43✨ 0.49 0.50 0.52 0.53 0.54 0.55 0.56 0.58 0.59👑
@@ -129,9 +131,25 @@ The Wildcard Δ is always skill 0.3 in `style: 'selfish'`: it builds its own lin
 
 ### 3.3 Dynamic difficulty (keeps people from quitting)
 
-- Each loss in a row on the same board takes **−0.07** off the AI's skill, down to a floor of 0.1 (`ddaSkill`). This is never shown, and it resets on a win. Draws don't count.
+- Each loss in a row on the same board takes **−0.07** off the AI's skill, down to a floor of 0.1 (`ddaSkill`). On Hard the floor is that board's Medium skill, so a Hard badge always means Hard. This is never shown, and it resets on a win. Draws don't count. It never makes Medium or Hard skip a block (§3.4).
 - After 2 losses in a row, the hint button pulses (rewarded, §8).
 - After 4 losses in a row, a "Skip this board" option appears (rewarded). It saves the board as unbeaten (0 stars) and moves on. Skipped boards count toward progress but not toward "biggest board conquered" until they are beaten.
+
+### 3.4 Opponent: Easy / Medium / Hard
+
+The player picks the opponent on the menu ("Choose your opponent") or in Pause. A change applies from the next board: a board in progress keeps the opponent it started with (saved with the run). It is one shared run of boards; the mode only changes the AI. New players start on **Medium**.
+
+| Mode | Skill | What changes (`paramsFor(skill, mode)` in `ai/ai.js`) |
+|---|---|---|
+| **Easy** | Medium − 0.12 | Makes regular mistakes and often misses your threats: blocks a one-move win only 60–90% of the time, half the threat sense, no forcing-line search. |
+| **Medium** | the table in §3.2 | **Always blocks a one-move win**, whatever the skill or loss streak. It sometimes goes on the attack (makes a threat you must answer) instead of only shadowing you. It can be out-planned: forks, open threes, two fronts. |
+| **Hard** | Medium + 0.1 (cap 0.92) | Always blocks, always takes a fork, sees 75%+ of your threats, searches its own forcing lines 6+ deep, rarely slips. The 2×2 and 3×3 warm-ups play as Medium (3×3 against fork defence is always a draw, and a draw never moves you on). |
+
+The losses are meant to be honest: the AI loses because the board gets too big to defend, never by walking past an obvious block (tested: `never skips a 1-move block` in `tools/ai/test.mjs`). On boards up to 12×12 the AI no longer gets a bonus for playing next to your last move, which made it mirror you on 6×6.
+
+**Hard reward:** every board won on Hard gives **one bonus star** (once per board; stars unlock piece skins) and a red flame **Hard badge** on that board in the level picker. The menu shows the number of boards won on Hard next to the star count.
+
+[`tools/ai/RESULTS.md`](../tools/ai/RESULTS.md) §3 runs player proxies through every mode.
 
 ## 4. How long a level takes
 
@@ -145,7 +163,7 @@ Board size doesn't make a game longer, because five-in-a-row stays local. What s
 | Wildcard boards (4 in a row) | 18–37 | 1–2 min | 1.4–2.5 min | 138–187 min to 50×50 |
 | Whole game | — | — | average 2.1–2.6 tries per level | **about 5.5–6.5 hours to 100×100** |
 
-On average, the "good" proxy wins 51% of levels on the first try and the "casual" one 38%. No sampled level averages more than 4.3 tries, thanks to the dynamic difficulty. Bosses and the last board of each band are the spikes, at 4–8 min. The first session should run past CrazyGames' 10-minute playtime benchmark: the hook (the board growing) lands within 15 s, five-in-a-row arrives at about minute 3, and the first boss falls at about minute 17.
+Before the opponent modes, the "good" proxy won 51% of levels on the first try and the "casual" one 38%. RESULTS.md §3 now runs Easy (casual proxy), Medium (casual and good) and Hard (good and strong); Medium against the good proxy lands in the same range as before, Easy is gentler, and Hard takes 3–5 tries on many boards. No sampled level averages more than 4.3 tries, thanks to the dynamic difficulty. Bosses and the last board of each band are the spikes, at 4–8 min. The first session should run past CrazyGames' 10-minute playtime benchmark: the hook (the board growing) lands within 15 s, five-in-a-row arrives at about minute 3, and the first boss falls at about minute 17.
 
 **Caveat:** the proxies are AIs, not people, and the time assumes 4 s per human move and 1 s of AI animation. The curve is a starting point for tuning with Basic Launch data. Every number above lives in one place (`levels.js`).
 
@@ -200,25 +218,28 @@ What keeps big boards from dragging:
 - **Daily Board 🎲** (unlocked after level 10, for D1 retention): one seeded board a day, size 15–40, with a random twist, shared by everyone. It keeps a streak counter. It is the main reason to come back tomorrow, together with the next twist teaser ("Level 20: something slides in…").
 - **After 100×100: Endless.** A 100×100 board with a random twist mix and rising AI skill, counting endless wins. This is post-launch, but the save schema already has room for it.
 
-## 7. Save schema (SDK Data module, version 1)
+## 7. Save schema (SDK Data module, version 2)
 
 One key, `ttt-till-ai-loses.save`, holding a JSON string. It is written at the end of every board, on settings changes, and as an in-progress snapshot after each of your moves. The SDK debounces writes. Read it once at boot. If it is missing, start fresh. If `v` is older than current, run `migrations[v]` in order.
 
 ```jsonc
 {
-  "v": 1,
+  "v": 2,
   "best": 37,                 // highest level won (biggest board = best + 1, so 38×38)
   "next": 38,                 // level the Play button opens
   "stars": "3332312103…",     // one char per level (0–3), index = level − 1; "-" = skipped
+  "hard": "0010011…",         // one char per level: "1" = won with the opponent on Hard (bonus star + badge)
+  "mode": "medium",           // opponent: easy | medium | hard (applies from the next board)
   "lossStreak": 2,            // losses in a row on `next` (dynamic difficulty)
   "run": {                    // board in progress, so a reload resumes it (null when none)
-    "level": 38, "seed": 1, "moves": [612, 613, 650], "undos": 0, "hints": 0
+    "level": 38, "gen": 3, "seed": 1, "mode": "medium", "moves": [[1, 612], [2, 613]], "undos": 0, "hints": 0
   },
   "cosmetics": { "theme": "slate", "skin": "classic", "trail": "sparks" }, // unlocks derived from best/stars
   "daily": { "last": "2026-12-12", "streak": 3, "best": 5, "won": true },
   "endless": { "wins": 0 },
   "seenIntros": ["rocks", "slides"], // twist intro cards already shown
-  "settings": { "music": 0.6, "sfx": 1, "haptics": true, "threatArrows": true, "aimConfirm": "auto" },
+  "settings": { "music": 0.6, "sfx": 1, "haptics": true, "threatArrows": true, "myThreats": false, "aimConfirm": "auto" },
+  // threatArrows: highlight the AI's winning cells; myThreats: your own too (off by default)
   "stats": { "games": 120, "wins": 80, "draws": 4, "placed": 2400, "bombs": 12, "playMs": 5400000 }
 }
 ```
@@ -332,7 +353,7 @@ For 2:3, the same shots reframed around the board centre, with the text stacked 
 2. **4×4 uses 3-in-a-row** instead of the brief's 4. OK?
 3. **Move cap of 35 each, then a draw:** fine, or would you rather have a tiebreak (longest unblocked line wins) so big boards never end in a draw?
 4. **Wildcard boards play 4 in a row,** because 5 turned almost every simulated game into a stalemate. OK?
-5. **Twist order:** Rocks → Slides → Bombs → Wildcard → Surge → Fading Ink → Star Stones → Remix → Grand. Swap anything? (Gravity is now "Slides", which covers chutes and conveyors with one rule.)
+5. ~~Twist order~~: changed after tester round 1. Rocks (board 3) and Bombs (board 4) arrive inside the first band; then Slides → Boulders → Bombs → Wildcard → Surge → Fading Ink → Star Stones → Remix → Grand.
 6. **Daily Board:** include it at launch (recommended for D1 retention) or after Basic Launch data?
 7. **Music:** one track (314 KB) or two (+1.2 MB)?
 8. **Asset downloads:** approve the list in [ASSETS.md](ASSETS.md). The Kenney zips need a click in the browser pane, since they only have signed links.

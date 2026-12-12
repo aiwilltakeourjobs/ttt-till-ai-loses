@@ -11,14 +11,14 @@ node print-levels.mjs  # the 99-level table -> LEVELS.md
 | File | What it is |
 |---|---|
 | `board.js` | Board state (`Int8Array` cells and `Uint8Array` tiles), `applyMove`/`undoMove` with all twist rules, `checkWinAt`, `winningLine`, `resolveLanding`, `rng32` |
-| `ai.js` | `chooseMove(board, rules, me, opts)`, `paramsFor(skill)`, `DIFFICULTY` presets |
-| `levels.js` | `levelConfig(level, seed)` → size, win length, first mover, twists, AI skill, move cap, prebuilt board. Also `ddaSkill()` |
+| `ai.js` | `chooseMove(board, rules, me, opts)`, `paramsFor(skill, mode)`, `MODES`, `DIFFICULTY` presets |
+| `levels.js` | `levelConfig(level, seed)` → size, win length, first mover, twists, AI skill, move cap, prebuilt board. Also `skillFor(level, mode, losses)`, `aiModeFor()`, `ddaSkill()` |
 | `match.js` | `playGame()`: the reference turn loop (surge extra placements, wildcard turn order, move cap) |
 
 ## Using it from the game
 
 ```js
-import { levelConfig, applyMove, chooseMove, winningLine, ddaSkill, PLAYER, AI } from './ai/index.js';
+import { levelConfig, applyMove, chooseMove, winningLine, skillFor, aiModeFor, PLAYER, AI } from './ai/index.js';
 
 const cfg = levelConfig(level);           // cfg.board is fresh each call
 const board = cfg.board, rules = cfg.rules;
@@ -26,8 +26,9 @@ const board = cfg.board, rules = cfg.rules;
 const u = applyMove(board, PLAYER, i, rules);   // null = occupied
 // u.land = where it came to rest (slides), u.removed = [cell, owner, orderPos, ...] (bombs / fading),
 // u.extra = surge tile -> same player places again, u.won -> winningLine(board, u.land, PLAYER, rules.winLength)
-const m = chooseMove(board, rules, AI, { skill: ddaSkill(cfg.aiSkill, lossesInARow), movesLeft: 1 });
-// m.index, m.x, m.y, m.reason ('win' | 'block' | 'fork' | 'vcf' | 'defend' | 'score' | 'solved' | ...)
+// mode = the player's opponent choice: 'easy' | 'medium' | 'hard' (Medium and Hard never skip a one-move block)
+const m = chooseMove(board, rules, AI, { skill: skillFor(level, mode, lossesInARow), mode: aiModeFor(level, mode), movesLeft: 1 });
+// m.index, m.x, m.y, m.reason ('win' | 'block' | 'fork' | 'vcf' | 'defend' | 'press' | 'score' | 'solved' | ...)
 ```
 
 Hint button (rewarded): `chooseMove(board, rules, PLAYER, { skill: 0.95 })` gives the move to highlight.

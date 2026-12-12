@@ -1,9 +1,9 @@
 import Phaser from 'phaser';
 import cg from '@cg';
 import { BANDS, MAX_LEVEL, sizeFor, isBoss } from '../ai/index.js';
-import { getSave, starsFor, isSkipped, maxOpenLevel, totalStars } from '../save.js';
+import { getSave, starsFor, isSkipped, maxOpenLevel, totalStars, wonOnHard } from '../save.js';
 import { currentTheme, hex, lighten } from '../theme.js';
-import { iconButton, text } from '../ui.js';
+import { iconButton, text, hardBadge } from '../ui.js';
 import { sfx } from '../sound.js';
 import { layout, updateLayout, tap, font } from '../layout.js';
 
@@ -74,7 +74,7 @@ export class LevelsScene extends Phaser.Scene {
     this.add.zone(0, 0, W, headH).setOrigin(0).setScrollFactor(0).setDepth(10).setInteractive();
     iconButton(this, pad + hb / 2, headH / 2, 'i_home', () => this.scene.start('Menu'), { size: hb }).setScrollFactor(0).setDepth(11);
     text(this, W / 2, headH / 2, 'Boards', font(40, 20), '#ffffff', { fontStyle: '700' }).setScrollFactor(0).setDepth(11);
-    text(this, W - pad, headH / 2, `★ ${totalStars()} / ${MAX_LEVEL * 3}`, font(24, 14), '#ffd23f', { fontStyle: '700' })
+    text(this, W - pad, headH / 2, `★ ${totalStars()}`, font(24, 14), '#ffd23f', { fontStyle: '700' })
       .setOrigin(1, 0.5).setScrollFactor(0).setDepth(11);
 
     // scrolling, only when the grid is taller than the screen
@@ -126,6 +126,7 @@ export class LevelsScene extends Phaser.Scene {
       for (let k = 0; k < 3; k++) c.add(this.add.image((k - 1) * ic * 1.15, h * 0.27, k < stars ? 'ui_star' : 'ui_star_empty').setDisplaySize(ic, ic * 0.94));
     }
     if (boss) c.add(this.add.image(-w / 2 + ic * 0.85, -h / 2 + ic * 0.75, 'i_crown').setDisplaySize(ic * 1.1, ic * 1.1).setTint(unlocked ? 0xb8860b : 0x8a94ad));
+    if (unlocked && wonOnHard(level)) c.add(hardBadge(this, w / 2 - ic * 0.72, -h / 2 + ic * 0.72, Math.round(ic * 1.3)));
     if (current) this.tweens.add({ targets: c, scale: 1.06, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     if (!unlocked) return;
     const hit = this.add.zone(x, y, w, h).setInteractive({ useHandCursor: true });

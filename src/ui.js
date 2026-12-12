@@ -16,7 +16,7 @@ function pressable(scene, hit, c, onClick, getEnabled) {
   hit.on('pointerdown', () => getEnabled() && c.setScale(c.baseScale * 0.92));
   hit.on('pointerup', () => {
     c.setScale(c.baseScale);
-    if (!getEnabled()) return;
+    if (!getEnabled() || scene.dragScroll) return; // that was a scroll, not a tap
     sfx(scene, 'click', { volume: 0.5 });
     onClick();
   });
@@ -88,10 +88,33 @@ export function panel(scene, x, y, w, h, color = 0xffffff, alpha = 1) {
   return g;
 }
 
-/** Full-screen dim layer that swallows input. */
+/** Full-screen dim layer that swallows input. It stays put when a tall card scrolls. */
 export function blocker(scene, alpha = 0.55) {
   const { width, height } = scene.scale;
-  return scene.add.rectangle(0, 0, width, height, 0x070a14, alpha).setOrigin(0).setInteractive();
+  return scene.add.rectangle(0, 0, width, height, 0x070a14, alpha).setOrigin(0).setInteractive().setScrollFactor(0);
+}
+
+/**
+ * Let the scene's camera scroll vertically over `contentH` game px (drag or wheel). While a drag
+ * is under way scene.dragScroll is true, and buttons ignore the release (see pressable).
+ */
+export function enableScroll(scene, contentH) {
+  const { width: W, height: H } = scene.scale;
+  const cam = scene.cameras.main;
+  const max = Math.max(0, contentH - H);
+  cam.setBounds(0, 0, W, H + max);
+  scene.dragScroll = false;
+  let start = null;
+  const clamp = (v) => Math.max(0, Math.min(max, v));
+  scene.input.on('pointerdown', (p) => { start = { y: p.y, sy: cam.scrollY }; scene.dragScroll = false; });
+  scene.input.on('pointermove', (p) => {
+    if (!start || !p.isDown) return;
+    if (Math.abs(p.y - start.y) > 10) scene.dragScroll = true;
+    if (scene.dragScroll) cam.scrollY = clamp(start.sy - (p.y - start.y));
+  });
+  scene.input.on('pointerup', () => { start = null; });
+  scene.input.on('wheel', (_p, _o, _dx, dy) => { cam.scrollY = clamp(cam.scrollY + dy); });
+  return max;
 }
 
 /** Stars row (0-3 filled). */
@@ -161,7 +184,7 @@ export function hstack(scene, cols, gap = 40) {
  * A white card around `content`, centred in the scene. Scales down only if it still does
  * not fit (margin in game px). Returns the wrapper container.
  */
-export function card(scene, content, { pad = 36, minW = 0, margin = 16, color = 0xffffff, fit = true } = {}) {
+export function card(scene, content, { pad = 36, minW = 0, margin = 16, color = 0xffffff, fit = true, scroll = false } = {}) {
   const { width: SW, height: SH } = scene.scale;
   const w = Math.max(minW, content.width + 2 * pad), h = content.height + 2 * pad;
   const g = scene.add.graphics();
@@ -171,8 +194,102 @@ export function card(scene, content, { pad = 36, minW = 0, margin = 16, color = 
   g.fillRoundedRect(-w / 2, -h / 2, w, h, 26);
   const wrap = scene.add.container(SW / 2, SH / 2, [g, content]);
   wrap.setSize(w, h);
-  const s = Math.min(1, (SW - 2 * margin) / w, fit ? (SH - 2 * margin) / h : 1);
+  // scroll: a card taller than the screen keeps full size and scrolls instead of shrinking
+  const tall = scroll && h > SH - 2 * margin;
+  const s = Math.min(1, (SW - 2 * margin) / w, fit && !tall ? (SH - 2 * margin) / h : 1);
   wrap.setScale(s);
   wrap.cardScale = s;
+  if (tall) {
+    wrap.y = margin + (h * s) / 2;
+    enableScroll(scene, h * s + 2 * margin);
+  }
   return wrap;
+}
+
+// ------------------------------------------------------------ opponent picker
+
+export const MODE_INFO = {
+  easy: { name: 'Easy', line: 'Makes mistakes and often misses your threats.', color: 0x23a26d },
+  medium: { name: 'Medium', line: 'Always blocks a winning move, but you can out-plan it.', color: 0x2f80ed },
+  hard: { name: 'Hard', line: 'Rarely misses anything. Wins give a bonus star.', color: 0xe2434b },
+};
+
+/**
+ * Easy / Medium / Hard as one segmented control, with a line under it that explains the choice.
+ * dark: drawn on the dark menu background (else on a white card). onPick(mode) after a change.
+ */
+export function modePicker(scene, w, get, onPick, { dark = false } = {}) {
+  const h = tap(52), fs = font(22, 15.5);
+  const keys = Object.keys(MODE_INFO);
+  const line = text(scene, 0, 0, '', font(19, 14), dark ? '#d5dcea' : '#4a5068', { wordWrap: { width: w } }).setOrigin(0.5, 0);
+  // fixed height (the longest explanation), so the control never changes size when you switch
+  let lineH = 0;
+  for (const k of keys) lineH = Math.max(lineH, line.setText(MODE_INFO[k].line).height);
+  const H = h + 8 + lineH, top = -H / 2, by = top + h / 2;
+  const c = scene.add.container(0, 0);
+  const segW = w / 3;
+  const bg = scene.add.graphics();
+  bg.fillStyle(dark ? 0x0b1020 : 0xe9ecf3, dark ? 0.55 : 1);
+  bg.fillRoundedRect(-w / 2, by - h / 2, w, h, h / 2);
+  const sel = scene.add.graphics();
+  c.add([bg, sel]);
+  const labels = {};
+  keys.forEach((k, i) => {
+    const x = -w / 2 + segW * (i + 0.5);
+    const t = text(scene, x, by, MODE_INFO[k].name, fs, '#ffffff', { fontStyle: '700' });
+    if (t.width > segW - 10) t.setScale((segW - 10) / t.width);
+    labels[k] = t;
+    const hit = scene.add.rectangle(x, by, segW, h, 0x000000, 0).setInteractive({ useHandCursor: true });
+    hit.on('pointerup', () => {
+      if (get() === k || scene.dragScroll) return;
+      sfx(scene, 'click', { volume: 0.5 });
+      onPick(k);
+      sync();
+    });
+    c.add([t, hit]);
+  });
+  line.y = top + h + 8;
+  c.add(line);
+  const sync = () => {
+    const m = get(), i = keys.indexOf(m);
+    sel.clear();
+    sel.fillStyle(MODE_INFO[m].color, 1);
+    sel.fillRoundedRect(-w / 2 + segW * i + 3, by - h / 2 + 3, segW - 6, h - 6, (h - 6) / 2);
+    for (const k of keys) labels[k].setColor(k === m ? '#ffffff' : dark ? '#c9d2e3' : '#4a5068');
+    line.setText(MODE_INFO[m].line);
+  };
+  sync();
+  c.setSize(w, H);
+  c.sync = sync;
+  return c;
+}
+
+/** A small flame badge: this board was won with the opponent on Hard. */
+export function hardBadge(scene, x, y, size) {
+  const c = scene.add.container(x, y);
+  const g = scene.add.graphics();
+  g.fillStyle(0xe2434b, 1);
+  g.fillCircle(0, 0, size / 2);
+  g.lineStyle(Math.max(1.5, size * 0.07), 0xffffff, 1);
+  g.strokeCircle(0, 0, size / 2);
+  // flame: an outer drop and an inner one
+  const s = size / 2;
+  const drop = (k, col) => {
+    g.fillStyle(col, 1);
+    g.beginPath();
+    g.moveTo(0, -0.62 * s * k);
+    g.lineTo(0.38 * s * k, 0.05 * s * k);
+    g.lineTo(0.3 * s * k, 0.38 * s * k);
+    g.lineTo(0, 0.52 * s * k);
+    g.lineTo(-0.3 * s * k, 0.38 * s * k);
+    g.lineTo(-0.38 * s * k, 0.05 * s * k);
+    g.closePath();
+    g.fillPath();
+  };
+  drop(1, 0xffffff);
+  g.fillStyle(0xffd23f, 1);
+  g.fillCircle(0, 0.22 * s, 0.2 * s);
+  c.add(g);
+  c.setSize(size, size);
+  return c;
 }

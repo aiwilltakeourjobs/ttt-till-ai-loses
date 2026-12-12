@@ -37,7 +37,12 @@ async function boot() {
     const r = host.getBoundingClientRect();
     return sizeFor(r.width || window.innerWidth, r.height || window.innerHeight);
   };
-  const start = viewport();
+  // Dev-only cover capture: /?capture=cover&concept=a&w=1920&h=1080&name=cover-a-landscape
+  // import.meta.env.DEV is false in `npm run build`, so the cover scene is not in the upload.
+  const q = new URLSearchParams(location.search);
+  const capture = import.meta.env.DEV && cg.env !== 'crazygames' && q.get('capture') === 'cover';
+  const CoverScene = capture ? (await import('./scenes/Cover.js')).CoverScene : null;
+  const start = capture ? { w: Number(q.get('w')) || 1920, h: Number(q.get('h')) || 1080 } : viewport();
 
   const game = new Phaser.Game({
     type: Phaser.AUTO,
@@ -54,7 +59,10 @@ async function boot() {
     render: { antialias: true, roundPixels: false },
     // capture Space and the arrow keys so they move the cursor instead of scrolling the host page
     input: { activePointers: 3, keyboard: { capture: [32, 37, 38, 39, 40] } },
-    scene: [BootScene, PreloadScene, MenuScene, LevelsScene, BackdropScene, GameScene, HudScene, OverlayScene],
+    scene: capture
+      ? [BootScene, PreloadScene, CoverScene]
+      : [BootScene, PreloadScene, MenuScene, LevelsScene, BackdropScene, GameScene, HudScene, OverlayScene],
+    callbacks: { preBoot: (g) => capture && g.registry.set('firstScene', 'Cover') },
   });
   initSound(game);
 
@@ -62,6 +70,7 @@ async function boot() {
   // scene lay itself out again ('relayout'). Game state is kept; nothing restarts the board.
   let pending = 0;
   const onResize = () => {
+    if (capture) return; // a cover is rendered at exactly w x h, whatever the window
     clearTimeout(pending);
     pending = setTimeout(() => {
       const next = viewport();

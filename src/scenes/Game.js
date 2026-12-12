@@ -1,222 +1,1029 @@
 import Phaser from 'phaser';
 import cg from '@cg';
-import { LEVELS_FOR_100 } from '../config.js';
-import { getProgress, saveProgress } from '../progress.js';
-import { button, soundToggle, text } from '../ui.js';
+import {
+  levelConfig, applyMove, undoMove, chooseMove, resolveLanding, canLand, winningLine, checkWinAt, ddaSkill,
+  hasEmpty, PLAYER, AI, WILDCARD, EMPTY, ROCK, STAR, T_PLAIN, T_BOMB, T_SURGE, T_DOWN, T_UP, T_LEFT, T_RIGHT, MAX_LEVEL,
+} from '../ai/index.js';
+import {
+  CELL, TOP_BAR, FIXED_CAMERA_MAX, MIN_PLACE_PX, AIM_CONFIRM_PX, MAX_CELL_PX, PAR,
+} from '../config.js';
+import { getSave, persist, setStars } from '../save.js';
+import { currentTheme, playerColor, hex } from '../theme.js';
+import { sfx, haptic, duckMusic } from '../sound.js';
+import { text } from '../ui.js';
 
-const PLAYER_R = 18;
-const PLAYER_SPEED = 380; // px per second
-const COIN_R = 14;
-const MAX_HP = 3;
+const PIECE_TEX = { 1: 'pX', 2: 'pO', 3: 'pW' };
+const ARROW_ANGLE = { [T_DOWN]: 90, [T_UP]: -90, [T_LEFT]: 180, [T_RIGHT]: 0 };
+const ARROW_STEP = { [T_DOWN]: [0, 1], [T_UP]: [0, -1], [T_LEFT]: [-1, 0], [T_RIGHT]: [1, 0] };
+const D = { board: 0, grid: 1, tile: 2, stone: 3, threat: 4, piece: 5, mark: 6, ghost: 7, fx: 8 };
 
-// Game: the only scene where the player is in control, so it is the only one
-// that calls cg.gameplayStart(). Movement is px/s * dt and smoothing uses
-// exp(-k*dt): identical at 30, 60, 144 or 165 Hz.
+// Game: the board. The only scene where the player is in control, so it owns
+// cg.gameplayStart(). Hud (buttons, arrows, minimap) and Overlay (pause,
+// results, intro cards) run on top and call back into this scene.
 export class GameScene extends Phaser.Scene {
   constructor() {
     super('Game');
   }
 
   init(data) {
-    this.level = data.level ?? getProgress().level;
+    const s = getSave();
+    this.level = Phaser.Math.Clamp(data.level ?? s.next, 1, MAX_LEVEL);
+    this.titleMode = !!data.title;
+    this.grew = !!data.grew;
+    this.attemptHere = data.attempt ?? 0;
+    this.resume = !!data.resume && s.run && s.run.level === this.level;
   }
 
   create() {
-    const { width: W, height: H } = this.scale;
-    this.W = W;
-    this.H = H;
-    this.collected = 0;
-    this.spawned = 0;
-    this.target = 6 + 2 * Math.min(this.level, 15);
-    this.hp = MAX_HP;
-    this.invuln = 1;
+    const s = getSave();
+    this.theme = currentTheme();
+    this.cfg = levelConfig(this.level, 1);
+    this.board = this.cfg.board;
+    this.rules = this.cfg.rules;
+    this.n = this.cfg.size;
+    this.K = this.cfg.winLength;
+    this.world = this.n * CELL;
+    const streak = this.level === s.next ? s.lossStreak : 0;
+    this.skill = ddaSkill(this.cfg.aiSkill, streak);
+
+    this.order = this.cfg.players;
+    this.turnIdx = 0;
+    this.movesLeft = 1;
+    this.made = { 1: 0, 2: 0, 3: 0 };
+    this.history = [];
     this.over = false;
-    this.clock = 0;
+    this.state = 'start';
+    this.usedHelp = false;
+    this.freeUndo = this.level <= 10;
+    this.freeHint = this.level <= 10;
+    this.undos = 0;
+    this.hints = 0;
+    this.aim = -1;
+    this.cursorCell = -1;
+    this.lastManualPan = -1e9;
+    this.lastMove = { 1: -1, 2: -1, 3: -1 };
+    this.threats = [];
+    this.startTime = this.time.now;
 
-    // Background grid
-    const g = this.add.graphics();
-    g.lineStyle(1, 0x7896ff, 0.07);
-    for (let x = 0; x <= W; x += 40) g.lineBetween(x, 0, x, H);
-    for (let y = 0; y <= H; y += 40) g.lineBetween(0, y, W, y);
+    this.drawBoard();
+    this.setupCamera();
+    this.setupInput();
+    this.fx = {
+      splat: this.add.particles(0, 0, 'fx_dot', { lifespan: 420, speed: { min: 60, max: 180 }, scale: { start: 0.22, end: 0 }, alpha: { start: 0.9, end: 0 }, emitting: false }).setDepth(D.fx),
+      sparkle: this.add.particles(0, 0, 'fx_sparkle', { lifespan: 700, speed: { min: 40, max: 160 }, scale: { start: 0.5, end: 0 }, rotate: { min: 0, max: 180 }, emitting: false, blendMode: 'ADD' }).setDepth(D.fx),
+      smoke: this.add.particles(0, 0, 'fx_smoke', { lifespan: 900, speed: { min: 20, max: 90 }, scale: { start: 0.6, end: 1.4 }, alpha: { start: 0.55, end: 0 }, tint: 0x555566, emitting: false }).setDepth(D.fx),
+      confetti: this.add.particles(0, 0, 'fx_dot', { lifespan: 1600, speedY: { min: -520, max: -220 }, speedX: { min: -260, max: 260 }, gravityY: 600, scale: { start: 0.18, end: 0.1 }, tint: [0x3ddc97, 0xffc83d, 0xff5f7e, 0x4fc3f7, 0xc792ea], emitting: false }).setDepth(D.fx),
+    };
 
-    this.player = this.add.image(W / 2, H / 2, 'sprites', 'player');
-    this.player.vx = 0;
-    this.player.vy = 0;
+    this.scene.launch('Hud', { level: this.level, title: this.titleMode });
+    this.hud = this.scene.get('Hud');
+    this.overlay = this.scene.get('Overlay');
 
-    this.enemies = [];
-    const count = Math.min(1 + Math.floor(this.level * 0.8), 10);
-    const speed = Math.min(150 + this.level * 14, 380);
-    for (let i = 0; i < count; i++) {
-      const p = this.spawnPoint(280);
-      const chaser = this.level >= 3 && i % 3 === 2;
-      const e = this.add.image(p.x, p.y, 'sprites', chaser ? 'chaser' : 'enemy');
-      const a = Math.random() * Math.PI * 2;
-      Object.assign(e, { vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, r: chaser ? 16 : 20, chaser, speed });
-      this.enemies.push(e);
-    }
+    if (this.resume) this.replay(s.run);
+    else this.levelIntroFx();
 
-    this.coins = [];
-    for (let i = 0; i < 3; i++) this.spawnCoin();
-
-    // HUD
-    this.levelText = text(this, 24, 28, `Level ${this.level}`, 30, '#ffffff', { fontStyle: 'bold' }).setOrigin(0, 0.5);
-    this.coinText = text(this, 24, 64, '', 22, '#ffd23f').setOrigin(0, 0.5);
-    this.hearts = [0, 1, 2].map((i) => this.add.image(40 + i * 34, 100, 'sprites', 'heart'));
-    this.updateHud();
-    button(this, W - 116, 44, 'II', () => this.pauseGame(), { width: 56, height: 56, color: 0x334155, size: 26 });
-    soundToggle(this);
-
-    // Input: arrows + WASD (Phaser captures arrows/space so the page doesn't scroll).
-    this.cursors = this.input.keyboard.createCursorKeys();
-    this.wasd = this.input.keyboard.addKeys('W,A,S,D');
-    this.input.keyboard.on('keydown-ESC', () => this.pauseGame());
-    this.input.keyboard.on('keydown-P', () => this.pauseGame());
-
-    // CrazyGames gameplay events
     this.events.on('pause', () => cg.gameplayStop());
-    this.events.on('resume', () => cg.gameplayStart());
-    this.events.once('shutdown', () => {
-      this.events.off('pause');
-      this.events.off('resume');
-      cg.gameplayStop();
-    });
-    cg.setContext({ level: this.level });
-    cg.gameplayStart();
+    this.events.on('resume', () => !this.over && cg.gameplayStart());
+    this.events.once('shutdown', () => this.cleanup());
+    cg.setContext({ level: this.level, board: `${this.n}x${this.n}` });
 
-    if (cg.env !== 'crazygames') window.cgDebug = { ...window.cgDebug, winLevel: () => {
-      this.collected = this.target;
-      this.finish(true);
-    } };
+    // Twist intro card on the first board that has a twist the player hasn't seen.
+    const unseen = this.cfg.twists.filter((t) => t !== 'scatter' && !s.seenIntros.includes(t));
+    this.time.delayedCall(this.grew ? 900 : 150, () => {
+      if (unseen.length && !this.resume) {
+        s.seenIntros.push(...unseen);
+        persist();
+        this.openOverlay('intro', { twists: unseen, level: this.level });
+      } else {
+        this.beginPlay();
+      }
+    });
+
+    if (cg.env !== 'crazygames') {
+      window.cgDebug = {
+        ...window.cgDebug,
+        scene: this,
+        winLevel: () => this.debugWin(),
+        goto: (level) => this.restartAt(level),
+        state: () => ({ level: this.level, size: this.n, K: this.K, state: this.state, turn: this.current, made: this.made, skill: this.skill, zoom: this.cameras.main.zoom }),
+      };
+    }
   }
 
-  pauseGame() {
-    if (this.over || !this.scene.isActive()) return;
-    this.scene.launch('Pause');
+  cleanup() {
+    this.events.off('pause');
+    this.events.off('resume');
+    this.input.keyboard?.removeAllListeners();
+    cg.gameplayStop();
+  }
+
+  get current() {
+    return this.order[this.turnIdx % this.order.length];
+  }
+
+  /** Start (or continue after the intro card) the turn loop. */
+  beginPlay() {
+    if (this.over) return;
+    cg.gameplayStart();
+    if (this.state === 'start') this.state = 'idle';
+    this.nextTurn(true);
+  }
+
+  // ----------------------------------------------------------------- drawing
+
+  cellXY(i) {
+    return { x: ((i % this.n) + 0.5) * CELL, y: (((i / this.n) | 0) + 0.5) * CELL };
+  }
+
+  cellAt(wx, wy) {
+    const x = Math.floor(wx / CELL), y = Math.floor(wy / CELL);
+    if (x < 0 || y < 0 || x >= this.n || y >= this.n) return -1;
+    return y * this.n + x;
+  }
+
+  drawBoard() {
+    const t = this.theme, W = this.world;
+    this.cameras.main.setBackgroundColor(hex(t.table));
+    const g = this.add.graphics().setDepth(D.board);
+    g.fillStyle(0x000000, 0.25);
+    g.fillRoundedRect(-14, -8, W + 28, W + 30, 22);
+    g.fillStyle(t.major, 1);
+    g.fillRoundedRect(-12, -12, W + 24, W + 24, 20);
+    this.add.tileSprite(0, 0, W, W, 'cell').setOrigin(0).setDepth(D.grid);
+    if (this.n >= 16) {
+      const m = this.add.graphics().setDepth(D.grid);
+      m.fillStyle(t.major, 0.9);
+      for (let k = 5; k < this.n; k += 5) {
+        m.fillRect(k * CELL - 2, 0, 3, W);
+        m.fillRect(0, k * CELL - 2, W, 3);
+      }
+    }
+    this.pieces = new Map(); // cell -> image (players + stars + rocks)
+    this.tileImgs = new Map(); // cell -> image (bomb / surge / arrow)
+    const b = this.board;
+    for (let i = 0; i < b.cells.length; i++) {
+      if (b.tiles[i] !== T_PLAIN) this.addTile(i);
+      if (b.cells[i] !== EMPTY) this.addStone(i, b.cells[i]);
+    }
+    this.ghost = this.add.image(0, 0, 'pX').setDisplaySize(CELL, CELL).setAlpha(0.32).setDepth(D.ghost).setVisible(false);
+    this.aimRing = this.add.image(0, 0, 'hl').setDisplaySize(CELL, CELL).setTint(0xffc83d).setDepth(D.ghost).setVisible(false);
+    this.cursorBox = this.add.image(0, 0, 'hl').setDisplaySize(CELL, CELL).setTint(0x3ddc97).setAlpha(0.9).setDepth(D.ghost).setVisible(false);
+    this.hintImg = this.add.image(0, 0, 'fill').setDisplaySize(CELL, CELL).setTint(0x3ddc97).setAlpha(0).setDepth(D.threat);
+    this.lastDot = this.add.image(0, 0, 'lastdot').setDisplaySize(12, 12).setDepth(D.mark).setVisible(false);
+    this.threatPool = [];
+    this.fadeMarks = [];
+  }
+
+  addTile(i) {
+    const t = this.board.tiles[i];
+    const { x, y } = this.cellXY(i);
+    const key = t === T_BOMB ? 'bomb' : t === T_SURGE ? 'surge' : 'arrow';
+    const img = this.add.image(x, y, key).setDisplaySize(CELL, CELL).setDepth(D.tile);
+    if (key === 'arrow') img.setAngle(ARROW_ANGLE[t]);
+    if (key === 'surge') this.tweens.add({ targets: img, alpha: { from: 1, to: 0.65 }, duration: 700, yoyo: true, repeat: -1 });
+    this.tileImgs.set(i, img);
+  }
+
+  addStone(i, v) {
+    const { x, y } = this.cellXY(i);
+    let img;
+    if (v === ROCK) img = this.add.image(x, y, 'rock').setDisplaySize(CELL * 0.98, CELL * 0.98).setDepth(D.stone);
+    else if (v === STAR) {
+      img = this.add.image(x, y, 'star').setDisplaySize(CELL, CELL).setDepth(D.stone);
+      this.tweens.add({ targets: img, angle: { from: -6, to: 6 }, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    } else img = this.add.image(x, y, PIECE_TEX[v]).setDisplaySize(CELL, CELL).setDepth(D.piece);
+    img.cellValue = v;
+    this.pieces.set(i, img);
+    return img;
+  }
+
+  /** Make the sprites match the board exactly (after undo / resume). */
+  syncAll() {
+    const b = this.board;
+    for (const [i, img] of this.pieces) {
+      if (b.cells[i] !== img.cellValue) {
+        img.destroy();
+        this.pieces.delete(i);
+      }
+    }
+    for (const [i, img] of this.tileImgs) {
+      if (b.tiles[i] === T_PLAIN) {
+        img.destroy();
+        this.tileImgs.delete(i);
+      }
+    }
+    for (let i = 0; i < b.cells.length; i++) {
+      if (b.cells[i] !== EMPTY && !this.pieces.has(i)) this.addStone(i, b.cells[i]);
+      if (b.tiles[i] !== T_PLAIN && !this.tileImgs.has(i)) this.addTile(i);
+    }
+    this.updateFadeMarks();
+  }
+
+  levelIntroFx() {
+    // board-grow moment and rocks dropping in
+    if (this.grew && this.n > 2) {
+      sfx(this, 'grow', { volume: 0.8 });
+      const cam = this.cameras.main;
+      const z = cam.zoom;
+      const prevWorld = (this.n - 1) * CELL;
+      cam.setZoom(Math.min(z * (this.world / prevWorld), MAX_CELL_PX / CELL * 1.6));
+      this.applyClamp();
+      this.tweens.add({ targets: cam, zoom: z, duration: 650, ease: 'Back.out', onUpdate: () => this.applyClamp() });
+      const g = this.add.graphics().setDepth(D.grid + 0.5);
+      g.fillStyle(0x3ddc97, 0.45);
+      g.fillRect((this.n - 1) * CELL, 0, CELL, this.world);
+      g.fillRect(0, (this.n - 1) * CELL, this.world, CELL);
+      this.tweens.add({ targets: g, alpha: 0, duration: 900, delay: 300, onComplete: () => g.destroy() });
+    }
+    let k = 0;
+    const c = this.viewCenter();
+    const rocks = [...this.pieces.entries()].filter(([, img]) => img.cellValue === ROCK || img.cellValue === STAR);
+    rocks.sort((a, b) => Phaser.Math.Distance.Between(a[1].x, a[1].y, c.x, c.y) - Phaser.Math.Distance.Between(b[1].x, b[1].y, c.x, c.y));
+    for (const [, img] of rocks.slice(0, 120)) {
+      const sx = img.scaleX, sy = img.scaleY;
+      img.setScale(sx * 1.6, sy * 1.6).setAlpha(0);
+      this.tweens.add({ targets: img, scaleX: sx, scaleY: sy, alpha: 1, duration: 260, delay: 200 + k++ * 12, ease: 'Quad.in' });
+    }
+    if (rocks.length) this.time.delayedCall(260, () => sfx(this, 'rock', { volume: 0.4 }));
+  }
+
+  // ------------------------------------------------------------------ camera
+
+  setupCamera() {
+    const { width: W, height: H } = this.scale;
+    const cam = this.cameras.main;
+    this.VCX = W / 2;
+    this.VCY = TOP_BAR / 2 + H / 2; // centre of the area below the HUD bar
+    this.fitZoom = Math.min((W - 40) / (this.world + 24), (H - TOP_BAR - 30) / (this.world + 24));
+    this.fixed = this.n <= FIXED_CAMERA_MAX;
+    if (this.fixed) {
+      this.minZoom = this.maxZoom = Math.min(this.fitZoom, 150 / CELL);
+      cam.setZoom(this.minZoom);
+      this.setView(this.world / 2, this.world / 2);
+      return;
+    }
+    // default cell size: 46 game px on desktop; on touch, ~40 CSS px so a fingertip fits
+    const k = this.scale.displaySize.width / this.scale.width || 1;
+    const def = cg.isMobile ? Phaser.Math.Clamp(40 / k, 54, 84) / CELL : 46 / CELL;
+    this.defaultZoom = def;
+    this.minZoom = Math.min(this.fitZoom, def);
+    this.maxZoom = Math.max(MAX_CELL_PX, def * CELL * 1.5) / CELL;
+    cam.setZoom(def);
+    this.setView(this.world / 2, this.world / 2);
+  }
+
+  screenToWorld(sx, sy) {
+    const cam = this.cameras.main, { width: W, height: H } = this.scale;
+    return { x: cam.scrollX + W / 2 + (sx - W / 2) / cam.zoom, y: cam.scrollY + H / 2 + (sy - H / 2) / cam.zoom };
+  }
+
+  worldToScreen(wx, wy) {
+    const cam = this.cameras.main, { width: W, height: H } = this.scale;
+    return { x: (wx - cam.scrollX - W / 2) * cam.zoom + W / 2, y: (wy - cam.scrollY - H / 2) * cam.zoom + H / 2 };
+  }
+
+  viewCenter() {
+    return this.screenToWorld(this.VCX, this.VCY);
+  }
+
+  setView(wx, wy) {
+    const cam = this.cameras.main, { width: W, height: H } = this.scale;
+    cam.scrollX = wx - W / 2 - (this.VCX - W / 2) / cam.zoom;
+    cam.scrollY = wy - H / 2 - (this.VCY - H / 2) / cam.zoom;
+    this.clampView();
+  }
+
+  clampView() {
+    const cam = this.cameras.main, { width: W, height: H } = this.scale;
+    const c = this.viewCenter();
+    const viewW = W / cam.zoom, viewH = (H - TOP_BAR) / cam.zoom;
+    const cx = viewW >= this.world ? this.world / 2 : Phaser.Math.Clamp(c.x, viewW / 2 - CELL, this.world - viewW / 2 + CELL);
+    const cy = viewH >= this.world ? this.world / 2 : Phaser.Math.Clamp(c.y, viewH / 2 - CELL, this.world - viewH / 2 + CELL);
+    cam.scrollX += cx - c.x;
+    cam.scrollY += cy - c.y;
+  }
+
+  applyClamp() {
+    const c = this.world / 2;
+    if (this.fixed) this.setView(c, c);
+    else this.clampView();
+  }
+
+  zoomAt(sx, sy, z) {
+    if (this.fixed) return;
+    const cam = this.cameras.main, { width: W, height: H } = this.scale;
+    z = Phaser.Math.Clamp(z, this.minZoom, this.maxZoom);
+    const w = this.screenToWorld(sx, sy);
+    cam.setZoom(z);
+    cam.scrollX = w.x - W / 2 - (sx - W / 2) / z;
+    cam.scrollY = w.y - H / 2 - (sy - H / 2) / z;
+    this.clampView();
+    this.hud?.onCamera?.();
+  }
+
+  /** Smoothly move the view centre (and optionally zoom). */
+  flyTo(wx, wy, z = this.cameras.main.zoom, ms = 380) {
+    if (this.fixed) return;
+    this.tweens.killTweensOf(this.camTween ?? {});
+    const from = { ...this.viewCenter(), z: this.cameras.main.zoom };
+    const o = { k: 0 };
+    this.camTween = o;
+    z = Phaser.Math.Clamp(z, this.minZoom, this.maxZoom);
+    this.tweens.add({
+      targets: o, k: 1, duration: ms, ease: 'Cubic.out',
+      onUpdate: () => {
+        this.cameras.main.setZoom(from.z + (z - from.z) * o.k);
+        this.setView(from.x + (wx - from.x) * o.k, from.y + (wy - from.y) * o.k);
+        this.hud?.onCamera?.();
+      },
+    });
+  }
+
+  toggleFit() {
+    if (this.fixed) return;
+    const cam = this.cameras.main;
+    if (cam.zoom > this.minZoom * 1.05) this.flyTo(this.world / 2, this.world / 2, this.minZoom, 420);
+    else this.focusAction(this.defaultZoom);
+  }
+
+  focusAction(z) {
+    const pts = [this.lastMove[PLAYER], this.lastMove[AI], this.lastMove[WILDCARD]].filter((i) => i >= 0).map((i) => this.cellXY(i));
+    const c = pts.length ? { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length } : { x: this.world / 2, y: this.world / 2 };
+    this.flyTo(c.x, c.y, z ?? Math.max(this.cameras.main.zoom, this.defaultZoom ?? 1));
+  }
+
+  /** After the AI moves: keep the last X and the last O on screen. */
+  autoFollow() {
+    if (this.fixed || this.time.now - this.lastManualPan < 2000) return;
+    const ids = [this.lastMove[PLAYER], this.lastMove[AI], this.lastMove[WILDCARD]].filter((i) => i >= 0);
+    if (!ids.length) return;
+    const pts = ids.map((i) => this.cellXY(i));
+    const { width: W, height: H } = this.scale;
+    const cam = this.cameras.main;
+    const margin = 90;
+    const allIn = pts.every((p) => {
+      const s = this.worldToScreen(p.x, p.y);
+      return s.x > margin && s.x < W - margin && s.y > TOP_BAR + margin && s.y < H - margin;
+    });
+    if (allIn) return;
+    const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
+    const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
+    const needZ = Math.min((W - 2 * margin) / (maxX - minX + CELL), (H - TOP_BAR - 2 * margin) / (maxY - minY + CELL));
+    this.flyTo((minX + maxX) / 2, (minY + maxY) / 2, Math.min(cam.zoom, needZ), 320);
+  }
+
+  /** On-screen size of one cell in CSS pixels (what a finger or mouse actually hits). */
+  cellPx() {
+    const k = this.scale.displaySize.width / this.scale.width || 1;
+    return CELL * this.cameras.main.zoom * k;
+  }
+
+  // ------------------------------------------------------------------- input
+
+  setupInput() {
+    this.drag = null;
+    this.pinch = null;
+    this.vel = { x: 0, y: 0 };
+    const inp = this.input;
+
+    inp.on('pointerdown', (p) => {
+      const downs = [inp.pointer1, inp.pointer2].filter((q) => q && q.isDown);
+      if (downs.length >= 2 && !this.fixed) {
+        const [a, b] = downs;
+        this.pinch = { d: Phaser.Math.Distance.Between(a.x, a.y, b.x, b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+        this.drag = null;
+        return;
+      }
+      this.drag = { id: p.id, x: p.x, y: p.y, lx: p.x, ly: p.y, moved: false, t: this.time.now };
+      this.vel.x = this.vel.y = 0;
+    });
+
+    inp.on('pointermove', (p) => {
+      if (this.pinch) {
+        const [a, b] = [inp.pointer1, inp.pointer2];
+        if (!a.isDown || !b.isDown) return;
+        const d = Phaser.Math.Distance.Between(a.x, a.y, b.x, b.y);
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const cam = this.cameras.main;
+        cam.scrollX -= (mx - this.pinch.mx) / cam.zoom;
+        cam.scrollY -= (my - this.pinch.my) / cam.zoom;
+        this.zoomAt(mx, my, cam.zoom * (d / this.pinch.d));
+        this.pinch = { d, mx, my };
+        this.lastManualPan = this.time.now;
+        return;
+      }
+      if (this.drag && p.isDown && p.id === this.drag.id) {
+        const dist = Phaser.Math.Distance.Between(p.x, p.y, this.drag.x, this.drag.y);
+        if (!this.drag.moved && dist > 8 && !this.fixed) this.drag.moved = true;
+        if (this.drag.moved) {
+          const cam = this.cameras.main;
+          const dx = p.x - this.drag.lx, dy = p.y - this.drag.ly;
+          cam.scrollX -= dx / cam.zoom;
+          cam.scrollY -= dy / cam.zoom;
+          this.clampView();
+          this.vel.x = dx;
+          this.vel.y = dy;
+          this.lastManualPan = this.time.now;
+          this.hud?.onCamera?.();
+        }
+        this.drag.lx = p.x;
+        this.drag.ly = p.y;
+      }
+      if (!p.wasTouch) this.updateGhost(p);
+    });
+
+    inp.on('pointerup', (p) => {
+      if (this.pinch) {
+        if (![inp.pointer1, inp.pointer2].some((q) => q.isDown)) this.pinch = null;
+        this.drag = null;
+        return;
+      }
+      const d = this.drag;
+      this.drag = null;
+      if (!d || d.id !== p.id) return;
+      if (!d.moved) this.tap(p);
+    });
+
+    inp.on('wheel', (p, _objs, _dx, dy) => {
+      this.zoomAt(p.x, p.y, this.cameras.main.zoom * Math.exp(-dy * 0.0015));
+      this.lastManualPan = this.time.now;
+    });
+
+    const kb = this.input.keyboard;
+    kb.on('keydown', (e) => this.onKey(e));
+  }
+
+  onKey(e) {
+    if (this.over && e.code !== 'Escape') return;
+    const n = this.n;
+    const k = e.code;
+    const moveCursor = (dx, dy) => {
+      if (this.cursorCell < 0) {
+        const c = this.viewCenter();
+        this.cursorCell = Math.max(0, this.cellAt(Phaser.Math.Clamp(c.x, 0, this.world - 1), Phaser.Math.Clamp(c.y, 0, this.world - 1)));
+      } else {
+        const x = Phaser.Math.Clamp((this.cursorCell % n) + dx, 0, n - 1), y = Phaser.Math.Clamp(((this.cursorCell / n) | 0) + dy, 0, n - 1);
+        this.cursorCell = y * n + x;
+      }
+      const p = this.cellXY(this.cursorCell);
+      this.cursorBox.setPosition(p.x, p.y).setVisible(true);
+      if (!this.fixed) {
+        const s = this.worldToScreen(p.x, p.y);
+        const { width: W, height: H } = this.scale;
+        if (s.x < 80 || s.x > W - 80 || s.y < TOP_BAR + 80 || s.y > H - 80) this.flyTo(p.x, p.y, undefined, 200);
+      }
+    };
+    const pan = (dx, dy) => {
+      if (this.fixed) return;
+      const cam = this.cameras.main;
+      cam.scrollX += (dx * 160) / cam.zoom;
+      cam.scrollY += (dy * 160) / cam.zoom;
+      this.clampView();
+      this.lastManualPan = this.time.now;
+      this.hud?.onCamera?.();
+    };
+    switch (k) {
+      case 'ArrowLeft': return moveCursor(-1, 0);
+      case 'ArrowRight': return moveCursor(1, 0);
+      case 'ArrowUp': return moveCursor(0, -1);
+      case 'ArrowDown': return moveCursor(0, 1);
+      case 'Enter': case 'Space': case 'NumpadEnter':
+        if (this.cursorCell >= 0 && this.cursorBox.visible) this.tryPlace(this.cursorCell);
+        else moveCursor(0, 0); // first press shows the cursor
+        return;
+      case 'KeyW': return pan(0, -1);
+      case 'KeyS': return pan(0, 1);
+      case 'KeyA': return pan(-1, 0);
+      case 'KeyD': return pan(1, 0);
+      case 'Equal': case 'NumpadAdd': return this.zoomAt(this.VCX, this.VCY, this.cameras.main.zoom * 1.25);
+      case 'Minus': case 'NumpadSubtract': return this.zoomAt(this.VCX, this.VCY, this.cameras.main.zoom / 1.25);
+      case 'KeyF': return this.toggleFit();
+      case 'KeyC': return this.focusAction();
+      case 'KeyZ': return this.hud?.requestUndo();
+      case 'KeyH': return this.hud?.requestHint();
+      case 'Escape': case 'KeyP': return this.openOverlay('pause');
+      default:
+    }
+  }
+
+  updateGhost(p) {
+    if (this.state !== 'player' || this.over || (p.y < TOP_BAR && !this.titleMode)) return this.ghost.setVisible(false);
+    const w = this.screenToWorld(p.x, p.y);
+    const i = this.cellAt(w.x, w.y);
+    if (i < 0 || this.cellPx() < MIN_PLACE_PX) return this.ghost.setVisible(false);
+    const land = resolveLanding(this.board, i);
+    if (land < 0) return this.ghost.setVisible(false);
+    const c = this.cellXY(land);
+    this.ghost.setTexture('pX').setDisplaySize(CELL, CELL).setPosition(c.x, c.y).setVisible(true);
+  }
+
+  tap(p) {
+    if (this.titleMode) this.hud?.leaveTitle?.();
+    const w = this.screenToWorld(p.x, p.y);
+    const i = this.cellAt(w.x, w.y);
+    if (i < 0) return;
+    if (this.cellPx() < MIN_PLACE_PX) {
+      // too small to place safely: zoom in on the tapped spot instead
+      this.flyTo(w.x, w.y, this.defaultZoom, 320);
+      return;
+    }
+    const aimMode = getSave().settings.aimConfirm;
+    const needAim = p.wasTouch && (aimMode === 'always' || (aimMode === 'auto' && this.cellPx() < AIM_CONFIRM_PX));
+    if (needAim && this.aim !== i) {
+      if (this.state !== 'player' || resolveLanding(this.board, i) < 0) return;
+      this.aim = i;
+      const c = this.cellXY(resolveLanding(this.board, i));
+      this.aimRing.setPosition(c.x, c.y).setVisible(true);
+      this.ghost.setTexture('pX').setDisplaySize(CELL, CELL).setPosition(c.x, c.y).setVisible(true);
+      sfx(this, 'aim', { volume: 0.4 });
+      return;
+    }
+    this.tryPlace(i);
+  }
+
+  tryPlace(i) {
+    if (this.over || this.state !== 'player') return;
+    const land = resolveLanding(this.board, i);
+    if (land < 0) {
+      sfx(this, 'error', { volume: 0.35 });
+      const img = this.pieces.get(i);
+      if (img) this.tweens.add({ targets: img, x: img.x + 5, duration: 50, yoyo: true, repeat: 2 });
+      return;
+    }
+    this.aim = -1;
+    this.aimRing.setVisible(false);
+    this.ghost.setVisible(false);
+    this.hintImg.setAlpha(0);
+    const u = this.doMove(PLAYER, i);
+    haptic(10);
+    this.afterMove(PLAYER, u);
+  }
+
+  // ---------------------------------------------------------------- turn loop
+
+  /** Apply a placement and show it. Returns the undo record. */
+  doMove(p, click, silent = false) {
+    const before = { turnIdx: this.turnIdx, movesLeft: this.movesLeft };
+    const u = applyMove(this.board, p, click, this.rules);
+    if (!u) return null;
+    this.history.push({ p, click, u, before });
+    this.made[p]++;
+    this.lastMove[p] = u.land;
+    if (p === PLAYER) getSave().stats.placed++;
+
+    const removedEnemies = [], removedOwn = [];
+    for (let k = 0; k < u.removed.length; k += 3) {
+      const cell = u.removed[k], owner = u.removed[k + 1];
+      (owner === p ? removedOwn : removedEnemies).push(cell);
+    }
+    const consumedTile = u.tile === T_BOMB || u.tile === T_SURGE;
+
+    if (silent) {
+      this.syncAll();
+      return u;
+    }
+
+    const to = this.cellXY(u.land);
+    const img = this.add.image(to.x, to.y, PIECE_TEX[p]).setDisplaySize(CELL, CELL).setDepth(D.piece);
+    img.cellValue = p;
+    this.pieces.set(u.land, img);
+    const sx = img.scaleX, sy = img.scaleY;
+
+    // slide along arrows from the clicked cell to where it stopped
+    const path = this.slidePath(click, u.land);
+    if (path.length > 1) {
+      const start = this.cellXY(path[0]);
+      img.setPosition(start.x, start.y);
+      const pts = path.map((c) => this.cellXY(c));
+      let step = 0;
+      const stepNext = () => {
+        step++;
+        if (step >= pts.length) return this.popPiece(img, sx, sy, p, u);
+        sfx(this, 'slide', { volume: 0.25, rate: 1 + step * 0.05 });
+        this.tweens.add({ targets: img, x: pts[step].x, y: pts[step].y, duration: 70, onComplete: stepNext });
+      };
+      stepNext();
+    } else {
+      if (p !== PLAYER) img.y -= 18;
+      this.tweens.add({ targets: img, y: to.y, duration: 120, ease: 'Quad.in' });
+      this.popPiece(img, sx, sy, p, u);
+    }
+
+    if (consumedTile) {
+      const tImg = this.tileImgs.get(u.land);
+      if (tImg) {
+        this.tileImgs.delete(u.land);
+        this.tweens.add({ targets: tImg, alpha: 0, scale: tImg.scale * 1.4, duration: 250, onComplete: () => tImg.destroy() });
+      }
+    }
+    if (u.tile === T_BOMB) this.bombFx(u.land, removedEnemies);
+    if (u.extra) this.surgeFx(u.land, p);
+    for (const cell of removedOwn) this.fadeOut(cell);
+    if (p !== PLAYER) {
+      this.lastDot.setPosition(to.x + CELL * 0.32, to.y - CELL * 0.32).setTint(playerColor(this.theme, p)).setVisible(true);
+    }
+    this.updateFadeMarks();
+    return u;
+  }
+
+  popPiece(img, sx, sy, p, u) {
+    img.setScale(0);
+    this.tweens.add({ targets: img, scaleX: sx, scaleY: sy, duration: 200, ease: 'Back.out' });
+    const run = this.lineLength(u.land, p);
+    const key = ['place1', 'place2', 'place3'][Math.floor(Math.random() * 3)];
+    sfx(this, key, { volume: p === PLAYER ? 0.8 : 0.6, rate: 0.95 + Math.min(run, 6) * 0.06 + (p === PLAYER ? 0 : -0.08) });
+    const c = this.cellXY(u.land);
+    this.fx.splat.setParticleTint(playerColor(this.theme, p));
+    this.fx.splat.explode(8, c.x, c.y);
+  }
+
+  slidePath(click, land) {
+    if (click === land) return [land];
+    const path = [click];
+    let cur = click;
+    for (let guard = 0; guard < this.n * 2 && cur !== land; guard++) {
+      const st = ARROW_STEP[this.board.tiles[cur]];
+      if (!st) break;
+      const x = (cur % this.n) + st[0], y = ((cur / this.n) | 0) + st[1];
+      if (x < 0 || y < 0 || x >= this.n || y >= this.n) break;
+      cur = y * this.n + x;
+      path.push(cur);
+    }
+    if (path.at(-1) !== land) return [click, land];
+    return path;
+  }
+
+  /** Longest line through cell i for player p (for the rising "clack" pitch). */
+  lineLength(i, p) {
+    let best = 1;
+    for (let K = 2; K <= this.K; K++) {
+      if (winningLine(this.board, i, p, K)) best = K;
+      else break;
+    }
+    return best;
+  }
+
+  bombFx(cell, removed) {
+    const c = this.cellXY(cell);
+    sfx(this, 'bomb', { volume: 0.9 });
+    this.cameras.main.shake(140, 0.006);
+    haptic(40);
+    const blast = this.add.image(c.x, c.y, 'fx_blast').setDepth(D.fx).setTint(0xffa040).setScale(0.3).setBlendMode('ADD');
+    this.tweens.add({ targets: blast, scale: 1.6, alpha: 0, duration: 420, onComplete: () => blast.destroy() });
+    const ring = this.add.image(c.x, c.y, 'fx_ring').setDepth(D.fx).setScale(0.2).setTint(0xffe0a0);
+    this.tweens.add({ targets: ring, scale: 2.2, alpha: 0, duration: 460, onComplete: () => ring.destroy() });
+    this.fx.smoke.explode(10, c.x, c.y);
+    for (const r of removed) {
+      const img = this.pieces.get(r);
+      if (!img) continue;
+      this.pieces.delete(r);
+      const ang = Phaser.Math.Angle.Between(c.x, c.y, img.x, img.y);
+      this.tweens.add({
+        targets: img, x: img.x + Math.cos(ang) * 120, y: img.y + Math.sin(ang) * 120 - 40, angle: Phaser.Math.Between(-200, 200),
+        alpha: 0, duration: 520, ease: 'Cubic.out', onComplete: () => img.destroy(),
+      });
+    }
+    if (removed.length) getSave().stats.bombs++;
+    const scorch = this.add.image(c.x, c.y, 'fx_blast').setDepth(D.grid + 0.2).setTint(0x000000).setAlpha(0.12).setDisplaySize(CELL * 1.6, CELL * 1.6);
+    scorch.isScorch = true;
+  }
+
+  surgeFx(cell, p) {
+    const c = this.cellXY(cell);
+    sfx(this, 'surge', { volume: 0.7 });
+    const bolt = this.add.image(c.x, c.y - CELL * 0.8, 'fx_bolt').setDepth(D.fx).setTint(0xffe066).setBlendMode('ADD').setDisplaySize(CELL * 1.2, CELL * 2.2);
+    this.tweens.add({ targets: bolt, alpha: 0, duration: 380, onComplete: () => bolt.destroy() });
+    this.fx.sparkle.explode(10, c.x, c.y);
+    const t = text(this, c.x, c.y - CELL * 0.6, '+1 move!', 26, hex(playerColor(this.theme, p)), { fontStyle: '700', stroke: '#ffffff', strokeThickness: 6 }).setDepth(D.fx);
+    this.tweens.add({ targets: t, y: t.y - 50, alpha: 0, duration: 1100, ease: 'Cubic.out', onComplete: () => t.destroy() });
+  }
+
+  fadeOut(cell) {
+    const img = this.pieces.get(cell);
+    if (!img) return;
+    this.pieces.delete(cell);
+    sfx(this, 'fade', { volume: 0.4 });
+    this.fx.splat.setParticleTint(0xbbbbbb);
+    this.fx.splat.explode(10, img.x, img.y);
+    this.tweens.add({ targets: img, alpha: 0, scale: img.scale * 0.6, duration: 380, onComplete: () => img.destroy() });
+  }
+
+  /** Fading Ink: the piece that disappears next is drawn faded and cracked. */
+  updateFadeMarks() {
+    for (const m of this.fadeMarks) m.destroy();
+    this.fadeMarks = [];
+    if (!this.rules.decay) return;
+    for (const [, img] of this.pieces) if (img.cellValue >= 1 && img.cellValue <= 3) img.setAlpha(1);
+    for (const p of this.order) {
+      const arr = this.board.order[p];
+      if (arr.length >= this.rules.decay) {
+        const img = this.pieces.get(arr[0]);
+        if (img) {
+          img.setAlpha(0.45);
+          this.fadeMarks.push(this.add.image(img.x, img.y, 'crack').setDisplaySize(CELL * 0.8, CELL * 0.8).setDepth(D.mark));
+        }
+      }
+    }
+  }
+
+  /** Bookkeeping after any placement: win / draw / whose turn next. */
+  advanceTurn(p, u) {
+    if (u.won) return { end: p === PLAYER ? 'win' : 'lose', who: p, cell: u.land };
+    if (!hasEmpty(this.board)) return { end: 'draw', why: 'full' };
+    this.movesLeft += u.extra ? 0 : -1;
+    if (this.movesLeft <= 0) {
+      this.turnIdx++;
+      this.movesLeft = 1;
+      // The move cap is checked after each full round, like ai/match.js.
+      const cap = this.cfg.moveCap;
+      if (cap && this.turnIdx % this.order.length === 0 && this.order.every((q) => this.made[q] >= cap)) return { end: 'draw', why: 'cap' };
+    }
+    return null;
+  }
+
+  afterMove(p, u) {
+    if (!u) return;
+    const r = this.advanceTurn(p, u);
+    this.saveRun();
+    if (r) return this.finish(r);
+    this.nextTurn();
+    if (p !== PLAYER) this.autoFollow();
+  }
+
+  nextTurn(first = false) {
+    if (this.over) return;
+    const who = this.current;
+    this.state = who === PLAYER ? 'player' : who === AI ? 'ai' : 'wild';
+    this.updateThreats();
+    this.hud?.refresh?.();
+    if (who === PLAYER) {
+      if (first && this.titleMode) this.hud?.showTitleHint?.();
+      return;
+    }
+    const delay = (first ? 450 : 250) + (who === AI ? this.skill * 350 : 200) + Math.random() * 150;
+    this.aiTimer = this.time.delayedCall(delay, () => this.aiMove(who));
+  }
+
+  aiMove(who) {
+    if (this.over || this.current !== who) return;
+    const m = chooseMove(this.board, this.rules, who, {
+      skill: who === AI ? this.skill : this.cfg.wildcardSkill,
+      style: who === WILDCARD ? this.cfg.wildcardStyle : undefined,
+      movesLeft: this.movesLeft,
+      focus: who === AI ? this.lastMove[PLAYER] : -1,
+    });
+    if (!m) return this.finish({ end: 'draw', why: 'full' });
+    const u = this.doMove(who, m.index);
+    this.afterMove(who, u);
+  }
+
+  // --------------------------------------------------------------- threats
+
+  /** Cells where someone wins with their next placement (pulse + HUD arrows). */
+  updateThreats() {
+    const b = this.board, n = this.n;
+    const seen = new Set();
+    const out = [];
+    for (const p of this.order) {
+      for (let i = 0; i < b.cells.length; i++) {
+        const v = b.cells[i];
+        if (v !== p && v !== STAR) continue;
+        const x0 = i % n, y0 = (i / n) | 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const x = x0 + dx, y = y0 + dy;
+          if (x < 0 || y < 0 || x >= n || y >= n) continue;
+          const j = y * n + x;
+          const key = j * 4 + p;
+          if (seen.has(key) || !canLand(b, j)) continue;
+          seen.add(key);
+          b.cells[j] = p;
+          const win = checkWinAt(b, j, p, this.K);
+          b.cells[j] = EMPTY;
+          if (win) out.push({ cell: j, p });
+        }
+      }
+    }
+    // the player's own chances are drawn last, so they show where both overlap
+    out.sort((a, b) => (a.p === PLAYER) - (b.p === PLAYER));
+    this.threats = out;
+    for (const t of this.threatPool) t.destroy();
+    this.threatPool = [];
+    if (!getSave().settings.threatArrows) return;
+    for (const t of out) {
+      const c = this.cellXY(t.cell);
+      const img = this.add.image(c.x, c.y, 'hl').setDisplaySize(CELL, CELL).setTint(playerColor(this.theme, t.p)).setDepth(D.threat);
+      this.tweens.add({ targets: img, alpha: { from: 0.95, to: 0.25 }, duration: 600, yoyo: true, repeat: -1 });
+      this.threatPool.push(img);
+    }
+  }
+
+  // ------------------------------------------------------------ help (rewarded)
+
+  canUndo() {
+    return !this.over && this.state === 'player' && this.history.some((h) => h.p === PLAYER);
+  }
+
+  undo() {
+    if (!this.canUndo()) return false;
+    while (this.history.length) {
+      const h = this.history.pop();
+      undoMove(this.board, h.u);
+      this.made[h.p]--;
+      if (h.p === PLAYER) {
+        this.turnIdx = h.before.turnIdx;
+        this.movesLeft = h.before.movesLeft;
+        break;
+      }
+    }
+    this.lastMove = { 1: -1, 2: -1, 3: -1 };
+    for (const h of this.history) this.lastMove[h.p] = h.u.land;
+    this.lastDot.setVisible(false);
+    this.syncAll();
+    this.usedHelp = true;
+    this.undos++;
+    this.saveRun();
+    this.nextTurn();
+    return true;
+  }
+
+  canHint() {
+    return !this.over && this.state === 'player';
+  }
+
+  hint() {
+    if (!this.canHint()) return false;
+    const m = chooseMove(this.board, this.rules, PLAYER, { skill: 0.95, movesLeft: this.movesLeft });
+    if (!m) return false;
+    const c = this.cellXY(m.index);
+    this.hintImg.setPosition(c.x, c.y).setAlpha(0.6);
+    this.tweens.killTweensOf(this.hintImg);
+    this.tweens.add({ targets: this.hintImg, alpha: { from: 0.75, to: 0.25 }, duration: 450, yoyo: true, repeat: 5, onComplete: () => this.hintImg.setAlpha(0) });
+    this.fx.sparkle.explode(8, c.x, c.y);
+    if (!this.fixed) this.flyTo(c.x, c.y, Math.max(this.cameras.main.zoom, this.defaultZoom), 300);
+    this.usedHelp = true;
+    this.hints++;
+    return true;
+  }
+
+  // ------------------------------------------------------------- save / resume
+
+  saveRun() {
+    const s = getSave();
+    if (this.over) return;
+    s.run = { level: this.level, seed: 1, moves: this.history.map((h) => [h.p, h.click]), undos: this.undos, hints: this.hints };
+    persist();
+  }
+
+  replay(run) {
+    this.undos = run.undos | 0;
+    this.hints = run.hints | 0;
+    this.usedHelp = this.undos + this.hints > 0;
+    for (const [p, click] of run.moves) {
+      const u = this.doMove(p, click, true);
+      if (!u) break;
+      const r = this.advanceTurn(p, u);
+      if (r) break;
+    }
+    const last = this.lastMove[PLAYER] >= 0 ? this.cellXY(this.lastMove[PLAYER]) : null;
+    if (last && !this.fixed) this.setView(last.x, last.y);
+  }
+
+  // ----------------------------------------------------------------- results
+
+  finish(r) {
+    if (this.over) return;
+    this.over = true;
+    this.state = 'over';
+    this.aiTimer?.remove();
+    this.ghost.setVisible(false);
+    this.aimRing.setVisible(false);
+    this.hud?.refresh?.();
+    cg.gameplayStop();
+    const s = getSave();
+    const isNext = this.level === s.next;
+    s.run = null;
+    s.stats.games++;
+    s.stats.playMs += Math.round(this.time.now - this.startTime);
+    const result = { end: r.end, why: r.why, level: this.level, size: this.n, boss: this.cfg.boss, stars: 0, newBest: false, losses: 0 };
+
+    if (r.end === 'win') {
+      const line = winningLine(this.board, r.cell, PLAYER, this.K) ?? [r.cell];
+      const firstTry = this.attemptHere === 0 && (!isNext || s.attempt === 0);
+      const par = PAR(this.K) + (this.cfg.twists.includes('wildcard') ? 2 : 0);
+      const underPar = this.made[PLAYER] <= par;
+      result.stars = 1 + (underPar ? 1 : 0) + (underPar && firstTry && !this.usedHelp ? 1 : 0);
+      result.newBest = this.level > s.best;
+      s.best = Math.max(s.best, this.level);
+      if (isNext || this.level >= s.next) s.next = Math.min(MAX_LEVEL, this.level + 1);
+      s.lossStreak = 0;
+      s.attempt = 0;
+      setStars(this.level, result.stars);
+      s.stats.wins++;
+      cg.reportProgress((s.best / MAX_LEVEL) * 100);
+      if (this.cfg.boss || this.level === MAX_LEVEL) cg.happytime();
+      this.winFx(line, PLAYER, this.cfg.boss);
+    } else if (r.end === 'lose') {
+      const line = winningLine(this.board, r.cell, r.who, this.K) ?? [r.cell];
+      if (isNext) {
+        s.lossStreak++;
+        s.attempt++;
+      }
+      result.losses = isNext ? s.lossStreak : this.attemptHere + 1;
+      result.who = r.who;
+      this.loseFx(line, r.who);
+    } else {
+      if (isNext) s.attempt++;
+      s.stats.draws++;
+      sfx(this, 'draw', { volume: 0.8 });
+      duckMusic(1200);
+    }
+    persist();
+    this.time.delayedCall(r.end === 'draw' ? 700 : 1500, () => this.openOverlay('result', result));
+  }
+
+  winFx(line, p, boss) {
+    sfx(this, boss ? 'bosswin' : 'win', { volume: 0.9 });
+    duckMusic(1800);
+    haptic(60);
+    const pts = line.map((i) => this.cellXY(i)).sort((a, b) => a.x - b.x || a.y - b.y);
+    const g = this.add.graphics().setDepth(D.fx);
+    const o = { k: 0 };
+    const color = playerColor(this.theme, p);
+    this.tweens.add({
+      targets: o, k: 1, duration: 260, ease: 'Cubic.out',
+      onUpdate: () => {
+        g.clear();
+        const a = pts[0], b = pts[pts.length - 1];
+        g.lineStyle(14, 0xffffff, 0.9);
+        g.lineBetween(a.x, a.y, a.x + (b.x - a.x) * o.k, a.y + (b.y - a.y) * o.k);
+        g.lineStyle(8, color, 1);
+        g.lineBetween(a.x, a.y, a.x + (b.x - a.x) * o.k, a.y + (b.y - a.y) * o.k);
+      },
+    });
+    line.forEach((i, k) => {
+      const img = this.pieces.get(i);
+      if (!img) return;
+      const sx = img.scaleX, sy = img.scaleY;
+      this.tweens.add({ targets: img, scaleX: sx * 1.3, scaleY: sy * 1.3, duration: 140, yoyo: true, delay: 200 + k * 70, ease: 'Quad.out' });
+    });
+    const mid = pts[Math.floor(pts.length / 2)];
+    this.fx.sparkle.explode(18, mid.x, mid.y);
+    this.cameras.main.flash(180, 255, 255, 255, false);
+    if (!this.fixed) this.flyTo(mid.x, mid.y, undefined, 300);
+    if (this.n >= 10 || boss) {
+      const { width: W, height: H } = this.scale;
+      for (let k = 0; k < (boss ? 3 : 1); k++) {
+        this.time.delayedCall(250 + k * 300, () => {
+          const w = this.screenToWorld(W / 2 + (k - 1) * 260, H);
+          this.fx.confetti.explode(boss ? 60 : 40, w.x, w.y);
+        });
+      }
+    } else {
+      this.fx.confetti.explode(24, mid.x, mid.y);
+    }
+  }
+
+  loseFx(line, who) {
+    sfx(this, 'lose', { volume: 0.85 });
+    duckMusic(1600);
+    const pts = line.map((i) => this.cellXY(i));
+    for (const i of line) {
+      const c = this.cellXY(i);
+      const img = this.add.image(c.x, c.y, 'fill').setDisplaySize(CELL, CELL).setTint(0xff3b3b).setAlpha(0).setDepth(D.threat);
+      this.tweens.add({ targets: img, alpha: 0.45, duration: 300, yoyo: true, repeat: 2 });
+    }
+    const mid = pts[Math.floor(pts.length / 2)];
+    if (!this.fixed) this.flyTo(mid.x, mid.y, undefined, 400);
+    this.cameras.main.shake(160, 0.004);
+    void who;
+  }
+
+  // --------------------------------------------------------------- overlays
+
+  openOverlay(kind, data = {}) {
+    if (this.scene.isActive('Overlay')) return;
+    if (kind === 'pause' && this.over) return;
+    this.scene.launch('Overlay', { kind, data });
+    this.scene.bringToTop('Overlay');
     this.scene.pause();
   }
 
-  spawnPoint(minDist) {
-    for (let i = 0; i < 50; i++) {
-      const p = { x: Phaser.Math.Between(60, this.W - 60), y: Phaser.Math.Between(120, this.H - 60) };
-      if (!this.player || Phaser.Math.Distance.Between(p.x, p.y, this.player.x, this.player.y) > minDist) return p;
-    }
-    return { x: this.W - 80, y: this.H - 80 };
+  /** Called by Overlay when a non-result overlay closes. */
+  closeOverlay(kind) {
+    this.scene.resume();
+    if (kind === 'intro') this.beginPlay();
+    this.hud?.refresh?.();
   }
 
-  spawnCoin() {
-    this.spawned++;
-    const p = this.spawnPoint(120);
-    this.coins.push(this.add.sprite(p.x, p.y, 'coin').play({ key: 'coin-spin', startFrame: Phaser.Math.Between(0, 7) }));
+  restartAt(level, extra = {}) {
+    this.scene.stop('Hud');
+    this.scene.stop('Overlay');
+    this.scene.restart({ level, ...extra });
   }
 
-  updateHud() {
-    this.coinText.setText(`Coins ${this.collected}/${this.target}   Bank ${getProgress().bank}`);
-    this.hearts.forEach((h, i) => h.setAlpha(i < this.hp ? 1 : 0.2));
-  }
-
-  update(_time, delta) {
-    // Split long frames into small steps so collisions stay reliable after a hitch.
-    let left = Math.min(delta, 250) / 1000;
-    while (left > 0 && !this.over) {
-      const h = Math.min(left, 1 / 120);
-      this.step(h);
-      left -= h;
-    }
-  }
-
-  step(dt) {
-    const { W, H, player } = this;
-    this.clock += dt;
-
-    let dx = 0;
-    let dy = 0;
-    const ptr = this.input.activePointer;
-    if (ptr.isDown) {
-      dx = ptr.worldX - player.x;
-      dy = ptr.worldY - player.y;
-      const d = Math.hypot(dx, dy);
-      const k = d > 4 ? Math.min(1, d / 80) / d : 0;
-      dx *= k;
-      dy *= k;
-    } else {
-      const c = this.cursors;
-      const w = this.wasd;
-      dx = (c.right.isDown || w.D.isDown ? 1 : 0) - (c.left.isDown || w.A.isDown ? 1 : 0);
-      dy = (c.down.isDown || w.S.isDown ? 1 : 0) - (c.up.isDown || w.W.isDown ? 1 : 0);
-      const d = Math.hypot(dx, dy) || 1;
-      dx /= d;
-      dy /= d;
-    }
-    const blend = 1 - Math.exp(-12 * dt);
-    player.vx += (dx * PLAYER_SPEED - player.vx) * blend;
-    player.vy += (dy * PLAYER_SPEED - player.vy) * blend;
-    player.x = Phaser.Math.Clamp(player.x + player.vx * dt, PLAYER_R, W - PLAYER_R);
-    player.y = Phaser.Math.Clamp(player.y + player.vy * dt, PLAYER_R, H - PLAYER_R);
-    player.setVisible(this.invuln <= 0 || Math.floor(this.clock * 12) % 2 === 0);
-
-    for (const e of this.enemies) {
-      if (e.chaser) {
-        const d = Math.hypot(player.x - e.x, player.y - e.y) || 1;
-        const turn = 1 - Math.exp(-1.5 * dt);
-        e.vx += (((player.x - e.x) / d) * e.speed * 0.7 - e.vx) * turn;
-        e.vy += (((player.y - e.y) / d) * e.speed * 0.7 - e.vy) * turn;
-        e.rotation = Math.atan2(e.vy, e.vx);
-      } else {
-        e.rotation += dt * 3;
-      }
-      e.x += e.vx * dt;
-      e.y += e.vy * dt;
-      if (e.x < e.r) (e.x = e.r), (e.vx = Math.abs(e.vx));
-      if (e.x > W - e.r) (e.x = W - e.r), (e.vx = -Math.abs(e.vx));
-      if (e.y < e.r) (e.y = e.r), (e.vy = Math.abs(e.vy));
-      if (e.y > H - e.r) (e.y = H - e.r), (e.vy = -Math.abs(e.vy));
-      if (this.invuln <= 0 && Phaser.Math.Distance.Between(e.x, e.y, player.x, player.y) < e.r + PLAYER_R - 4) {
-        this.hp--;
-        this.invuln = 1.2;
-        this.sound.play('hit');
-        this.cameras.main.shake(200, 0.008);
-        this.updateHud();
-        if (this.hp <= 0) return this.finish(false);
-      }
-    }
-    this.invuln = Math.max(0, this.invuln - dt);
-
-    for (let i = this.coins.length - 1; i >= 0; i--) {
-      const c = this.coins[i];
-      if (Phaser.Math.Distance.Between(c.x, c.y, player.x, player.y) < COIN_R + PLAYER_R) {
-        this.coins.splice(i, 1);
-        this.popText(c.x, c.y);
-        c.destroy();
-        this.collected++;
-        this.sound.play('coin', { volume: 0.6 });
-        if (this.spawned < this.target) this.spawnCoin();
-        this.updateHud();
-        if (this.collected >= this.target) return this.finish(true);
-      }
-    }
-  }
-
-  popText(x, y) {
-    const t = text(this, x, y, '+1', 24, '#ffd23f', { fontStyle: 'bold' });
-    this.tweens.add({ targets: t, y: y - 50, alpha: 0, duration: 600, onComplete: () => t.destroy() });
-  }
-
-  finish(won) {
+  debugWin() {
     if (this.over) return;
-    this.over = true;
-    cg.gameplayStop(); // the round is over the moment the player loses control
-    const p = getProgress();
-    const result = { won, level: this.level, coins: this.collected, flawless: this.hp === MAX_HP };
-    if (won) {
-      this.sound.play('win');
-      const newRecord = this.level + 1 > p.best;
-      p.bank += this.collected;
-      p.level = this.level + 1;
-      p.best = Math.max(p.best, this.level + 1);
-      saveProgress();
-      cg.reportProgress(((p.best - 1) / LEVELS_FOR_100) * 100);
-      if (newRecord && this.level % 5 === 0) cg.happytime(); // rare milestones only
-    }
-    this.time.delayedCall(won ? 400 : 700, () => this.scene.start('GameOver', result));
+    this.finish({ end: 'win', who: PLAYER, cell: this.lastMove[PLAYER] >= 0 ? this.lastMove[PLAYER] : 0 });
   }
 }
+

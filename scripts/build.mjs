@@ -34,6 +34,8 @@ const IGNORED_URL_PREFIXES = [
 const IGNORED_URLS = new Set([
   'https://phaser.io/', // Phaser Config.gameURL default: metadata for the console banner, never fetched
   'https://phaser.io', // Phaser console banner text
+  'https://github.com/hafontia/Fredoka-One', // assets/fonts/OFL-Fredoka.txt: licence text (OFL must ship with the font), never fetched
+  'http://scripts.sil.org/OFL', // same licence file
 ]);
 
 const MB = 1024 * 1024;

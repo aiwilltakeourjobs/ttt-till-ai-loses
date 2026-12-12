@@ -1,3 +1,10 @@
+@font-face {
+  font-family: 'Fredoka';
+  src: url('./fonts/Fredoka.ttf') format('truetype');
+  font-weight: 300 700;
+  font-display: block;
+}
+
 /* No text selection / callouts on long-press (CrazyGames requirement). */
 html,
 body,
@@ -15,7 +22,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #05070f;
+  background: #1d2536;
   overscroll-behavior: none;
 }
 #game {
@@ -25,7 +32,7 @@ body {
 }
 #boot-msg {
   color: #fff;
-  font: 20px system-ui, sans-serif;
+  font: 600 22px Fredoka, system-ui, sans-serif;
   text-align: center;
   padding-top: 40vh;
   margin: 0;

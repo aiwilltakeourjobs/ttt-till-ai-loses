@@ -1,41 +1,49 @@
 // main.js: init the CrazyGames layer, then start Phaser.
 //
-// Scene flow: Boot -> Preload -> Menu -> Game (+ Pause overlay) -> GameOver -> Game ...
-// CrazyGames hooks live where the state changes:
-//   Preload   cg.loadingStart / loadingStop
-//   Game      cg.gameplayStart on create + resume, gameplayStop on pause/finish/shutdown
-//   Menu, GameOver   cg.gameplayStop; GameOver runs midgame + rewarded ads
-//   sound.js  cg mute state -> game.sound.mute
+// Scenes: Boot -> Preload -> (first visit) Game level 1 as the title screen
+//                            (returning)   Menu -> Game / Levels
+// Game is the board (world camera). Hud runs on top of it (buttons, arrows,
+// minimap) and Overlay on top of that (pause, results, intro cards). Phaser
+// stops input at the top scene that hits something, so a tap on a button never
+// also places a piece.
+//   cg.loadingStart/Stop   Preload
+//   cg.gameplayStart/Stop  Game (start, resume after overlays) / Overlay, Menu, Levels
+//   midgame ad             Overlay result panel: Next / Retry (from level 5, not after draws)
+//   rewarded ads           Hud: hint, undo (free on levels 1-10); Overlay: skip after 4 losses
 
 import Phaser from 'phaser';
 import cg from '@cg';
 import { GAME_ID, WIDTH, HEIGHT } from './config.js';
 import { initSound } from './sound.js';
+import { getSave } from './save.js';
 import { BootScene } from './scenes/Boot.js';
 import { PreloadScene } from './scenes/Preload.js';
 import { MenuScene } from './scenes/Menu.js';
+import { LevelsScene } from './scenes/Levels.js';
 import { GameScene } from './scenes/Game.js';
-import { PauseScene } from './scenes/Pause.js';
-import { GameOverScene } from './scenes/GameOver.js';
+import { HudScene } from './scenes/Hud.js';
+import { OverlayScene } from './scenes/Overlay.js';
 import './style.css';
 
 async function boot() {
   await cg.init({ gameId: GAME_ID }); // never throws; falls back when the SDK is unavailable
+  getSave(); // read the save once, after the SDK's Data module is ready
 
   const game = new Phaser.Game({
-    type: Phaser.AUTO, // WebGL, Canvas fallback
+    type: Phaser.AUTO,
     parent: 'game',
-    backgroundColor: '#0d1326',
+    backgroundColor: '#33415c',
     banner: false,
     disableContextMenu: true,
     scale: {
-      mode: Phaser.Scale.FIT, // letterboxed 16:9 at any window size
+      mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
       width: WIDTH,
       height: HEIGHT,
     },
-    input: { activePointers: 2 },
-    scene: [BootScene, PreloadScene, MenuScene, GameScene, PauseScene, GameOverScene],
+    render: { antialias: true, roundPixels: false },
+    input: { activePointers: 3 },
+    scene: [BootScene, PreloadScene, MenuScene, LevelsScene, GameScene, HudScene, OverlayScene],
   });
   initSound(game);
 

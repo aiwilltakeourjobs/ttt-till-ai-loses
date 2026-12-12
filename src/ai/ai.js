@@ -1,6 +1,8 @@
 // AI opponent for the growing-grid tic-tac-toe game. Plain JS, no dependencies.
 //
-//   chooseMove(board, rules, me, { difficulty | skill, rng, timeBudgetMs, movesLeft, oppMovesNext })
+//   chooseMove(board, rules, me, { difficulty | skill, rng, timeBudgetMs, movesLeft, oppMovesNext, focus, style })
+//   focus: a cell (usually the opponent's last move); quiet moves near it get a small bonus,
+//          so on big boards the AI answers where the player is playing instead of wandering off.
 //     -> { index, x, y, reason, ms }   (index is the landing cell; clicking it lands there)
 //
 // How it stays fast on 100x100:
@@ -189,6 +191,8 @@ export function chooseMove(b, rules, me, opts = {}) {
 
   // Total score for quiet moves (also used to break ties everywhere below).
   const bombUnit = 0.5 * W[Math.max(1, K - 2)];
+  const focus = opts.focus ?? -1;
+  const fx = focus % b.w, fy = (focus / b.w) | 0;
   const total = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const c = cands[i];
@@ -196,6 +200,10 @@ export function chooseMove(b, rules, me, opts = {}) {
     for (let o = 0; o < opps.length; o++) def += theirs[o][i].score * (o === 0 ? 1 : 0.8);
     let t = mine[i].score + P.defenseWeight * def;
     const tile = b.tiles[c];
+    if (focus >= 0) {
+      const d = Math.max(Math.abs((c % b.w) - fx), Math.abs(((c / b.w) | 0) - fy));
+      if (d <= 3) t += 12 * (4 - d);
+    }
     if (tile === T_BOMB) t += bombUnit * enemiesAround(b, c, me);
     else if (tile === T_SURGE) t += bombUnit;
     total[i] = t + rng() * 0.01;

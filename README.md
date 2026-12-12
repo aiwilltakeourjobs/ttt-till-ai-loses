@@ -10,6 +10,24 @@ Beat a computer opponent at X-and-O on a 2×2 board, then 3×3, 4×4… up to 10
 | [`docs/ASSETS.md`](docs/ASSETS.md) | Asset plan and licences (what actually ships is in `CREDITS.md`) |
 | [`docs/AI.md`](docs/AI.md) | The engine-independent rules + AI module in `src/ai/` |
 | `tools/ai/` | Node checks for the AI: `npm test` (rules, wins/blocks, perfect play, speed), `npm run ai:matches`, `npm run ai:levels` |
+| [`CREDITS.md`](CREDITS.md) | Every shipped asset with source, author and licence |
+
+```bash
+npm install
+npm run dev        # http://127.0.0.1:8080, SDK in 'local' mode (demo ads, localStorage saves)
+npm test           # rules + AI checks
+npm run build      # dist/ + release/ttt-till-ai-loses-0.1.0.zip, with the upload checks
+```
+
+**Controls.** Mouse: click a square, drag to pan, wheel to zoom. Touch: tap, drag, pinch; on small cells the first tap aims and the second places (setting in Pause). Keyboard: arrows move a cursor, Enter/Space place (the first press shows the cursor), WASD pan, +/- zoom, F fit, C centre on the action, Z undo, H hint, Esc/P pause.
+
+**Scenes.** `Boot` (font) → `Preload` (assets, baked board textures) → first visit: `Game` on the 2×2 title board; later: `Menu`. `Game` runs the board and camera, `Hud` sits on top (top bar, threat arrows, minimap), `Overlay` shows pause, twist cards and results. `Levels` is the board picker.
+
+**Ads.** Midgame only on Next/Retry from board 5 on, never after a draw; `src/cg.js` keeps at least 3 minutes between them. Rewarded: undo and hint from board 11 on (free once per board before that) and "Skip this board" after 4 losses in a row. No reward if the ad fails.
+
+**Debug (off CrazyGames only).** In the browser console: `cgDebug.goto(41)` jumps to a board, `cgDebug.winLevel()` wins the current one, `cgDebug.state()` prints the board state.
+
+**Not built yet** (in the design): Daily Board, Endless mode, animated demos on the twist cards, open-three threat arrows (arrows show only win-next cells).
 
 ---
 

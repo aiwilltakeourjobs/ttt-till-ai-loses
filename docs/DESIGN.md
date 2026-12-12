@@ -285,6 +285,8 @@ Extra calls: `happytime()` on boss wins and on a new "biggest board" record, and
 - The winning line is one solid capsule under the pieces, the same shape for both sides (green for you, red for the AI), with no per-cell discs (a 2×2 line read as a "spool").
 - The AI's turn ends when its piece has landed (drop or slide, then pop). "Your turn" never shows, and taps never count, while its mark is still moving.
 
+- Layout consistency: tablets in portrait get a two-column Pause. The menu's icon buttons (music, speaker, gear) stay in the top-right corner, in the same order, at every size; on the shortest screens the menu drops the one-line opponent note and tightens its gaps instead. The FREE / AD pills never stick out above the header. The Style button has a palette icon. The win card's star criteria use darker text. The Levels screen shows a bobbing "More boards" cue while there is more below.
+
 ### 8.3 Look and settings (tester round 1, polish)
 - Sound button: a drawn speaker, with a red cross when muted (by you or by the site). It is never greyed out; when the site has muted the game, a tap says so.
 - Menu: a Settings gear (Sound, Music, Vibration, the two threat settings, Tap twice), all as real ON/OFF switches, the same switches as in Pause.

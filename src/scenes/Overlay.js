@@ -75,7 +75,9 @@ export class OverlayScene extends Phaser.Scene {
   buildPause() {
     const s = getSave();
     const CW = this.contentWidth();
-    const bw = Math.min(CW, Math.max(360, Math.round(240 / layout.k)));
+    // tablets in portrait: two columns (buttons | settings) instead of one long one
+    const tabletTall = layout.portrait && Math.min(this.scale.width, this.scale.height) * layout.k >= 700;
+    const bw = tabletTall ? Math.floor((this.scale.width - 2 * (16 + 36) - 32) / 2) : Math.min(CW, Math.max(360, Math.round(240 / layout.k)));
     const title = text(this, 0, 0, 'Paused', font(52, 22), '#2d3142', { fontStyle: '700' });
     const resume = button(this, 0, 0, 'Resume', () => this.close(), { width: bw });
     const restart = button(this, 0, 0, 'Restart board', () => this.restartBoard(), { width: bw, color: 'blue' });
@@ -98,13 +100,13 @@ export class OverlayScene extends Phaser.Scene {
     const opp = vstack(this, [oppT, picker, oppNote], { gap: 8 });
     const btnRows = [title, resume, restart, [lv, mn]];
     let content = vstack(this, [...btnRows, 4, opp, ...toggles], { gap: Math.round(14 / Math.max(0.6, layout.k)) });
-    if (!this.fitsTall(content.height) && !layout.portrait) {
-      // short landscape screen: buttons on the left, settings on the right
+    if (tabletTall || (!this.fitsTall(content.height) && !layout.portrait)) {
+      // short landscape screen (or a tablet in portrait): buttons on the left, settings on the right
       content.removeAll(false); // keep the pieces, re-stack them
       content.destroy();
       const left = vstack(this, [...btnRows, opp], { gap: 12 });
       const right = vstack(this, toggles, { gap: 4 });
-      content = hstack(this, [left, right], 40, { top: true });
+      content = hstack(this, [left, right], tabletTall ? 32 : 40, { top: true });
     }
     card(this, content, { scroll: true });
     this.input.keyboard.once('keydown-ESC', () => this.close());
@@ -274,7 +276,8 @@ export class OverlayScene extends Phaser.Scene {
     ];
     const fs = font(19, 14);
     const rows = rules.map(([ok, label]) => {
-      const t = text(this, 0, 0, `${ok ? '★' : '☆'}  ${label}`, fs, ok ? '#b07d00' : '#8a90a6', { fontStyle: ok ? '700' : '600' });
+      // dark enough on the cream card for both states (missed criteria were a pale grey)
+      const t = text(this, 0, 0, `${ok ? '★' : '☆'}  ${label}`, fs, ok ? '#8a6200' : '#565c70', { fontStyle: ok ? '700' : '600' });
       if (t.width > w) t.setScale(w / t.width);
       t.setOrigin(0.5);
       return t;
